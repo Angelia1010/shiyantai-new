@@ -37,7 +37,15 @@ def _check_model(group: str, value) -> str:
     allowed = ("auto", "data") + (("none",) if group == "specimen" else ())
     if v in allowed or (v.startswith("sim:") and len(v) > 4):
         return v
-    raise ValueError(f"{GROUP_TEXT[group]}的模型只能是 {'、'.join(allowed)} 或 sim:<模型 id>")
+    if group == "specimen" and v.startswith("specimen:") and len(v) > 9:
+        return v
+    raise ValueError(f"{GROUP_TEXT[group]}的模型只能是 {'、'.join(allowed)}、sim:<模型 id> 或 specimen:<被试件 id>")
+
+
+def pinned_specimen(sch: Dict) -> Optional[str]:
+    """被试泵判断选了某个被试件的数据基准（specimen:<id>）时，本次就按这个被试件诊断。"""
+    v = ((sch or {}).get("specimen") or {}).get("model") or ""
+    return v[9:] if v.startswith("specimen:") else None
 
 
 def check(value, partial: bool = True) -> Dict:

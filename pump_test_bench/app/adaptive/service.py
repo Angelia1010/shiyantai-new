@@ -127,7 +127,12 @@ def scheme_options() -> Dict:
     bench_opts += [{"value": f"sim:{m['id']}", "label": f"单一模型：{m['name']}", "available": m["available"],
                     "engine": m["engine"]} for m in sims if m["system"]]
     spec_opts = [{"value": "auto", "label": "自动（数据基准 → 被试件指定的仿真模型 → 不判断）", "available": True},
-                 {"value": "data", "label": "该被试件的数据基准", "available": True}]
+                 {"value": "data", "label": "识别到的被试件的数据基准", "available": True}]
+    for sp in store.list_specimens():
+        row = store.get_model(sp["active_model"]) if sp.get("state") == "ready" and sp.get("active_model") else None
+        label = f"{sp['name']} 数据基准" + (f" v{row['version']}（误差 {row['summary']['flow']['error'] * 100:.2f}%）"
+                                          if row else "（学习中）")
+        spec_opts.append({"value": f"specimen:{sp['id']}", "label": label, "available": bool(row), "compare": False})
     spec_opts += [{"value": f"sim:{m['id']}", "label": f"仿真模型：{m['name']}（用该被试件的健康样本标定）",
                    "available": m["available"], "engine": m["engine"]} for m in sims if m["flow"]]
     spec_opts.append({"value": "none", "label": "不判断", "available": True})

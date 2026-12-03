@@ -127,7 +127,7 @@ export default {
     },
     compareOptions(group) {
       const main = this.local[group].model
-      return (this.options[group] || []).filter(o => !['auto', 'none', main].includes(o.value))
+      return (this.options[group] || []).filter(o => o.compare !== false && !['auto', 'none', main].includes(o.value))
     },
     emit() {
       if (this.local.bench.sigma_alarm < this.local.bench.sigma_warn) this.local.bench.sigma_alarm = this.local.bench.sigma_warn

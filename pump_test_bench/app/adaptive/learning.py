@@ -190,7 +190,19 @@ def plan(cfg: Dict, df: pd.DataFrame, sch: Dict, sims: Optional[List] = None, ex
         if choice == "data":
             return {"kind": "unavailable", "note": "诊断方案指定了标准实验台数据拟合模型，但还没有建立（导入正常数据后自动建立）"}
         return {"kind": "single", "model_id": (cfg.get("model") or {}).get("id", "bench")}
+    spec = sch.get("specimen") or {}
+    want = spec.get("model", "auto")
+    pin_note = ""
+    if want.startswith("specimen:"):   # 诊断方案选了某个被试件的数据基准：本次按这个被试件诊断
+        pin = want[9:]
+        if any(s["id"] == pin for s in store.list_specimens()):
+            explicit = pin
+        else:
+            pin_note = "诊断方案指定的被试件已不存在"
+        want = "data"
     ident = idf.identify(acfg, df, explicit, task_path, file_name, mode)
+    if explicit and explicit == (spec.get("model") or "")[9:]:
+        ident["text"] = "诊断方案指定"
     sp = ident["specimen"]
     bench = bench_row["model"]
     spec_row = None
@@ -207,10 +219,10 @@ def plan(cfg: Dict, df: pd.DataFrame, sch: Dict, sims: Optional[List] = None, ex
             learning = coverage(train, acfg)
     offsets = _cached(("offsets", rev, (sp or {}).get("id"), bench_row["id"], spec_row["id"] if spec_row else None),
                       lambda: md.specimen_offsets(train, bench, acfg)) if train else {}
-    spec = sch.get("specimen") or {}
-    want = spec.get("model", "auto")
     ref, note = None, ""
-    if spec.get("mode") == "off" or want == "none":
+    if pin_note:
+        note = pin_note
+    elif spec.get("mode") == "off" or want == "none":
         note = "诊断方案中不判断被试泵（出力、温升）"
     else:
         data_ref = _data_ref(sp, spec_row) if spec_row else None

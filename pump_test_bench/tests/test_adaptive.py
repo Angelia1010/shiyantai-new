@@ -283,3 +283,17 @@ def test_task_with_specimen_and_feedback(adaptive_env, token):
     assert client.get(f"/tasks/{task['task_id']}/feedback", headers=h).get_json()["verdict"] == "confirmed"
     hist = client.get(f"/diagnosis/history?source=all&specimen_id={listed['specimen_id']}", headers=h).get_json()
     assert hist["items"] and hist["items"][0]["specimen"] == listed["specimen_id"]
+
+
+def test_scheme_can_pin_a_specimen_baseline():
+    """诊断方案中被试泵判断可以直接选某个被试件的数据基准：本次按这个被试件诊断（不按目录识别）。"""
+    from pump_test_bench.app.adaptive import service, store
+    from pump_test_bench.app.diagnosis.engine import diagnose_frame
+    opts = service.scheme_options()["options"]["specimen"]
+    b = next(s for s in store.list_specimens() if s["name"] == "试验数据保存")
+    pinned = next(o for o in opts if o["value"] == f"specimen:{b['id']}")
+    assert pinned["available"] and "数据基准 v" in pinned["label"] and pinned["compare"] is False
+    df = frame(B_DIR / "N2000-P0.15.txt")
+    body = diagnose_frame(df, scheme={"specimen": {"model": f"specimen:{b['id']}"}})   # 没有目录信息
+    assert body["result"] == "normal"
+    assert body["specimen"]["specimen"]["id"] == b["id"] and body["specimen"]["identification"]["text"] == "诊断方案指定"
