@@ -11,6 +11,10 @@
       </span>
     </div>
 
+    <!-- 1b. 被试件与模型 -->
+    <specimen-strip v-if="report.specimen" :layer="report.specimen" :learning="report.learning" :history="report.history"
+                    :task-id="taskId" :dark="dark" />
+
     <!-- 2. 管路示意图 -->
     <section class="block">
       <div class="block-head">
@@ -108,6 +112,7 @@
 
 <script>
 import * as echarts from 'echarts'
+import SpecimenStrip from './SpecimenStrip'
 import { RESULT_TAG, SEVERITY_LABELS, resultLabel } from '@/utils/report'
 import { PRINT_NORMAL, STATE_COLOR, defaultSignal, fingerprint, orderedSignals } from '@/utils/diagnosisCurves'
 import CauseList from '@/components/CauseList'
@@ -121,7 +126,7 @@ const VERDICT_TAG = { 支持: 'danger', 不支持: 'success', 无明显影响: '
 
 export default {
   name: 'DiagnosisView',
-  components: { CauseList, ModelCompare, PipelineSchematic, SignalSpark, SignalDetail },
+  components: { CauseList, ModelCompare, PipelineSchematic, SignalSpark, SignalDetail, SpecimenStrip },
   props: {
     // 后端诊断报告（含 curves）
     report: { type: Object, required: true },
@@ -134,6 +139,9 @@ export default {
   computed: {
     curves() {
       return this.report.curves
+    },
+    taskId() {
+      return (this.report.product_info || {}).serial || ''
     },
     signals() {
       return orderedSignals(this.curves)

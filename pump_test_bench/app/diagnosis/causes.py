@@ -152,6 +152,10 @@ def _related_to(f: Dict):
 # --------------------------------------------------------------------------- 3) 分段检查
 def _section_cause(f: Dict) -> Dict:
     hyps = f.get("hypotheses") or [f["title"]]
+    if f["category"] == "temperature_pair":
+        return _cause(f"{f['label']} 温度传感器偏差", [f], f["detail"],
+                      f"用标准温度计比对 {f['label']} 与同位置的冗余传感器，检查热电阻是否插到油里、接线是否松动。",
+                      alternatives=hyps[1:])
     if f["category"] == "supply_drop":
         name = "供油段压差异常"
         advice = ("用标准压力表比对 P9、P1；检查供油滤网与供油流量计前后是否堵塞。在不同流量下复测："
@@ -187,7 +191,7 @@ def infer_causes(findings: List[Dict], signals: Optional[List[Dict]] = None) -> 
             causes.append(_isolated_cause(f, take(_related_to(f))))
 
     # 3) 分段检查
-    for f in take(lambda x: x["category"] in ("supply_drop", "temperature_rise")):
+    for f in take(lambda x: x["category"] in ("supply_drop", "temperature_rise", "temperature_pair")):
         causes.append(_section_cause(f))
 
     # 4) 其余现象按测点归并

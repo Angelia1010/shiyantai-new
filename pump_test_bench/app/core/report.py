@@ -75,6 +75,16 @@ def render_docx(report: Dict) -> bytes:
         ("操作人员", info.get("operator", "")),
         ("试验系统", info.get("system", "")),
     ]
+    layer = report.get("specimen") or {}
+    sp = layer.get("specimen")
+    if layer:
+        text = (sp["name"] + (f"（型号 {sp['model_code']}）" if sp.get("model_code") else "") + f"，{sp['state_text']}") if sp \
+            else "未指定"
+        rows.append(("被试件", text))
+        models = f"台架 v{(layer.get('bench') or {}).get('version')}"
+        if layer.get("specimen_model"):
+            models += f"，被试件基准 v{layer['specimen_model']['version']}"
+        rows.append(("诊断模型", models))
     table = doc.add_table(rows=len(rows), cols=2)
     table.style = "Light Shading Accent 1"
     for row, (label, value) in zip(table.rows, rows):

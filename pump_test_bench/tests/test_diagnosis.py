@@ -172,7 +172,9 @@ def test_supply_section_and_setpoint():
 def test_temperature_rise():
     # 有同位置的冗余传感器（回油温度1-2）：直接定位到偏离的那只
     body = diagnose(_inject(_real(), gen.temp_offset, col=gen.T_RETURN, offset=7.0))
-    assert names(body) == ["温升异常"] and "回油温度1-1 传感器偏高" in body["causes"][0]["explanation"]
+    assert names(body) == ["回油温度1-1 温度传感器偏差"] and body["result"] == "abnormal"
+    supply = diagnose(_inject(_real(), gen.temp_offset, col=gen.T_SUPPLY, offset=-4.0))
+    assert names(supply) == ["供油温度1-2 温度传感器偏差"] and supply["result"] == "warning"
     # 没有冗余传感器：分不清，列出几种可能
     df = _inject(_real(), gen.temp_offset, col=gen.T_RETURN, offset=7.0).drop(columns=["回油温度1-2"])
     body = diagnose(df)

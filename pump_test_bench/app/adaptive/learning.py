@@ -48,6 +48,17 @@ def setpoints(cfg: Dict) -> List[float]:
 
 
 # --------------------------------------------------------------------------- 覆盖度
+def populated_bands(samples: List[Dict], cov: Dict) -> List[int]:
+    """“完整测过”的油温段：该段内至少 band_min_speed_levels 个不同转速档。"""
+    by_band: Dict[int, set] = {}
+    width = cov.get("band_width", cov["temperature_bin"])
+    for s in samples:
+        if s.get("speed") and s.get("temperature") is not None:
+            t = int(math.floor(s["temperature"] / width) * width)
+            by_band.setdefault(t, set()).add(int(round(s["speed"] / cov["speed_bin"])))
+    return sorted(t for t, n in by_band.items() if len(n) >= int(cov.get("band_min_speed_levels", 3)))
+
+
 def coverage(samples: List[Dict], acfg: Dict) -> Dict:
     """合格健康样本的工况覆盖：转速档 × 油温段的样本数、P1 档位，以及距离自动建模还缺什么。"""
     cov = acfg["coverage"]
@@ -64,6 +75,7 @@ def coverage(samples: List[Dict], acfg: Dict) -> Dict:
     span = (max(temps) - min(temps)) if temps else 0.0
     ratio = (max(s["speed"] for s in ok) / min(s["speed"] for s in ok)) if ok else 0.0
     p1 = sorted({round(s["p1"], 2) for s in ok if s.get("p1") is not None})
+    bands = populated_bands(ok, cov)
     missing = []
     if len(ok) < cov["min_samples"]:
         missing.append(f"合格健康样本 {len(ok)}/{cov['min_samples']} 条")
@@ -71,9 +83,13 @@ def coverage(samples: List[Dict], acfg: Dict) -> Dict:
         missing.append(f"转速档 {len(speeds)}/{cov['min_speed_levels']} 个")
     if ratio < cov["min_speed_ratio"]:
         missing.append(f"转速范围（最高/最低）{ratio:.1f}/{cov['min_speed_ratio']:.1f}")
-    if span < cov["min_temperature_span"]:
-        missing.append(f"油温跨度 {span:.0f}/{cov['min_temperature_span']:.0f} ℃（需要再测一个油温段）")
+    need = int(cov.get("min_temperature_bands", 2))
+    band_span = (max(bands) - min(bands)) if len(bands) > 1 else 0.0
+    if len(bands) < need or band_span < cov["min_temperature_span"]:
+        missing.append(f"完整测过的油温段 {len(bands)}/{need} 个（每个油温段至少 {cov.get('band_min_speed_levels', 3)} 个转速档，"
+                       f"油温段之间相差 {cov['min_temperature_span']:.0f} ℃ 以上）")
     return {"samples": len(ok), "speeds": speeds, "temperature_bins": tbins, "temperature_span": round(span, 1),
+            "bands": bands,
             "speed_ratio": round(ratio, 2), "p1_levels": p1, "grid": grid, "missing": missing, "ready": not missing,
             "speed_bin": cov["speed_bin"], "temperature_bin": cov["temperature_bin"]}
 
@@ -144,16 +160,32 @@ def prepare(explicit: Optional[str], task_path: Optional[str], file_name: Option
     return None
 
 
-def health_of(result: Optional[str]) -> str:
+TRAINING_NEUTRAL = ("setpoint", "specimen", "channel", "temperature_rise", "reference")
+# 只涉及某一只传感器的发现：样本仍可用，只是该传感器不参与训练（流量参照是多表中位数，不受一只表影响）
+SINGLE_SENSOR = ("redundancy", "noise", "spike", "dropout", "frozen", "sensor", "pressure")
+
+
+def health_of(result: Optional[str], body: Optional[Dict] = None) -> Tuple[str, List[str]]:
+    """样本的健康判断 → (健康 / 可疑 / 未知, 不参与训练的列)。
+    诊断正常 → 健康；有预警/异常 → 可疑（不参与训练）。例外：只是 P1 偏离设定档位（由质量门槛把关）、
+    温升（与流量、压力无关），或只涉及某一只传感器的，样本仍作为健康样本，那只传感器不参与训练。"""
     if result == "normal":
-        return "healthy"
+        return "healthy", []
     if result in ("warning", "abnormal"):
-        return "suspect"
-    return "unknown"
+        if body is not None:
+            decisive = [f for f in body.get("findings") or [] if f.get("severity") in ("warning", "abnormal")]
+            if decisive and all(f.get("category") in TRAINING_NEUTRAL + SINGLE_SENSOR for f in decisive):
+                cols = []
+                for f in decisive:
+                    if f.get("category") in SINGLE_SENSOR:
+                        cols += list((f.get("fault") or {}).get("keys") or [f.get("target")])
+                return "healthy", sorted({c for c in cols if c})
+        return "suspect", []
+    return "unknown", []
 
 
 def ingest(df: pd.DataFrame, cfg: Dict, specimen_id: Optional[str], file: str, task_id: Optional[str] = None,
-           result: Optional[str] = None, label: str = "", auto_build: bool = True) -> Dict:
+           result: Optional[str] = None, label: str = "", auto_build: bool = True, body: Optional[Dict] = None) -> Dict:
     """把一次诊断的数据加入样本库，必要时自动建模。返回 {samples, events, coverage}。"""
     if not specimen_id:
         return {"samples": [], "events": []}
@@ -163,9 +195,12 @@ def ingest(df: pd.DataFrame, cfg: Dict, specimen_id: Optional[str], file: str, t
         return {"samples": [], "events": []}
     resolved, _, _ = resolve(df, cfg, acfg, sp.get("channel_map"))
     found = sm.extract(df, acfg, resolved, setpoints(cfg))
-    health = health_of(result)
+    health, excluded_cols = health_of(result, body)
     out = []
     for s in found:
+        if excluded_cols:
+            s["exclude_columns"] = excluded_cols
+            s["flows"] = [c for c in s["flows"] if c not in excluded_cols]
         sid = store.upsert_sample(specimen_id, file, s, task_id, result, health, label)
         out.append({"id": sid, "quality": s["quality"], "health": health, "speed": s.get("speed"),
                     "temperature": s.get("temperature"), "flow": s.get("flow")})
@@ -187,11 +222,53 @@ def after_ingest(specimen_id: Optional[str]) -> List[str]:
     return events
 
 
+def _extension(sp: Dict, acfg: Dict) -> List[str]:
+    """已启用的被试件：之后的合格样本新覆盖了一个油温段（原基准外推不可靠的工况）时，扩展基准。
+    新模型在原范围内与原模型一致才自动启用（原范围的基准不变，磨损不会被吸收），否则作为候选版本。"""
+    active = store.active_model("specimen", sp["id"])
+    bench = store.active_model("bench")
+    if not active or not bench:
+        return []
+    cov = acfg["coverage"]
+    old = active["model"]
+    used = set(old.get("sample_ids") or [])
+    samples = specimen_samples(sp)
+    new = [s for s in samples if s["id"] not in used]
+    old_bands = set(populated_bands([s for s in samples if s["id"] in used], cov))
+    new_bands = [b for b in populated_bands(new, cov) if b not in old_bands]
+    if not new_bands:
+        return []
+    last = next(iter(store.list_models("specimen", sp["id"])), None)
+    if last and last["status"] in ("candidate", "rejected") and (last["summary"] or {}).get("samples") == len(
+            [s for s in samples if s.get("speed")]):
+        return []
+    model, notes = md.build_specimen(samples, bench["model"], acfg)
+    if model is None or not model.get("accepted"):
+        return []
+    model["bench_id"] = bench["id"]
+    old_rows = md.specimen_rows([s for s in samples if s["id"] in used], bench["model"])
+    diff = max((abs(math.log(md.specimen_flow(model, r["n"], r["t"], r["p"]) / md.specimen_flow(old, r["n"], r["t"], r["p"])))
+                for r in old_rows), default=0.0)
+    tol = max(float(acfg["specimen"]["extension_tolerance"]) * old["flow"]["sigma"], 0.01)
+    status = "active" if diff <= tol else "candidate"
+    width = cov.get("band_width", cov["temperature_bin"])
+    bands_text = "、".join(f"{b}–{b + width}" for b in new_bands)
+    notes = notes + [f"扩展到油温段 {bands_text} ℃；"
+                     f"原范围内与原基准最大相差 {diff * 100:.2f}%（允许 {tol * 100:.2f}%）"]
+    row = store.add_model("specimen", model, md.specimen_summary(model), notes, status, "auto", sp["id"])
+    if status == "active":
+        return [f"被试件“{sp['name']}”的基准已扩展到新的油温段并启用（v{row['version']}；原范围内与原基准一致）"]
+    return [f"被试件“{sp['name']}”的扩展基准 v{row['version']} 在原范围内与原基准相差 {diff * 100:.2f}%，"
+            "可能是被试件状态有变化，请在“被试件与模型”中确认"]
+
+
 def maybe_build_specimen(specimen_id: str) -> List[str]:
     sp = store.get_specimen(specimen_id)
-    if not sp or sp["state"] != "learning":
+    if not sp:
         return []
     acfg = load_adaptive_config()
+    if sp["state"] == "ready":
+        return _extension(sp, acfg)
     cov = coverage(specimen_samples(sp), acfg)
     if not cov["ready"]:
         return []
@@ -253,8 +330,10 @@ def maybe_build_bench() -> List[str]:
     if len(new) < bcfg["candidate_after_samples"] and not extends:
         return []
     pending = next((m for m in store.list_models("bench") if m["status"] == "candidate"), None)
-    if pending and (pending["summary"] or {}).get("samples") == len(samples):
-        return []
+    if pending:
+        # 已有待确认的候选版本：新增的样本足够多时才重建，避免每次诊断都生成一个新版本
+        if len(samples) - int((pending["summary"] or {}).get("samples") or 0) < bcfg["candidate_after_samples"]:
+            return []
     row, _ = build_bench_model("auto")
     if not row:
         return []
@@ -335,15 +414,16 @@ def import_files(specimen_id: str, files: List[Path], trusted: bool, progress: O
         except Exception as exc:
             skipped.append(f"{path.name}：{exc}")
             continue
-        result = None
+        result, body = None, None
         if not trusted and diagnose is not None:
             try:
-                result = diagnose(df, specimen_id)["result"]
+                body = diagnose(df, specimen_id)
+                result = body["result"]
             except Exception as exc:
                 skipped.append(f"{path.name}：诊断失败（{exc}）")
                 continue
         r = ingest(df, cfg, specimen_id, str(path), result=result, label="healthy" if trusted else "",
-                   auto_build=False)
+                   auto_build=False, body=body)
         added += len(r["samples"])
         if not r["samples"]:
             skipped.append(f"{path.name}：没有流量或没有稳定段")

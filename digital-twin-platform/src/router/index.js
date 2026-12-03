@@ -73,6 +73,16 @@ export const constantRoutes = [
     }]
   },
   {
+    path: '/specimens',
+    component: Layout,
+    children: [{
+      path: '',
+      name: 'Specimens',
+      component: () => import('@/views/specimens/index'),
+      meta: { title: '被试件与模型', icon: 'el-icon-s-data' }
+    }]
+  },
+  {
     path: '/assistant',
     component: Layout,
     children: [{

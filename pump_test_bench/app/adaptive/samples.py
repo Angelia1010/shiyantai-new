@@ -86,7 +86,11 @@ def extract(df: pd.DataFrame, acfg: Dict, diag_cfg: Dict, setpoints: Optional[Li
     if not flows:
         return []
     t = time_axis(df)
-    consensus = np.nanmedian(np.vstack([_num(df, c) for c in flows]), axis=0)
+    with np.errstate(all="ignore"):
+        import warnings
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)   # 个别行所有流量计都没有读数
+            consensus = np.nanmedian(np.vstack([_num(df, c) for c in flows]), axis=0)
     steady = dict(diag_cfg.get("steady") or {})
     speed = _num(df, inputs["speed"])
     segs = _distinct(_segments(consensus, t, steady, float(steady.get("min_duration_s", 5))), speed)

@@ -6,7 +6,7 @@
     POST   /auth/login                  登录，返回令牌
     GET    /auth/me                     当前用户
     GET    /tasks                       任务列表（分页；按关键字、状态、时间、mode 筛选）
-    POST   /tasks                       创建任务 {path, file_name, mode}
+    POST   /tasks                       创建任务 {path, file_name, mode, specimen_id?}
     POST   /tasks/delete                批量删除 {task_ids: [...]}
     GET    /tasks/<id>                  任务详情
     POST   /tasks/<id>/diagnose         诊断 {density?, models?}（density：当前燃油 20 ℃ 密度；models：本次临时的诊断方案）
@@ -29,6 +29,20 @@
     GET    /simulation/columns          可选的测点列
     PUT    /simulation/profile          保存诊断方案 {models: {模型 id: {mode, sigma_warn?, sigma_alarm?}}}
     GET    /tasks/<id>/report.docx      报告（Word）
+    POST   /tasks/<id>/feedback         反馈 {verdict: confirmed|false_alarm|healthy, note?}（标记样本，参与学习）
+    GET    /adaptive/status             两层模型：台架模型（启用版本、候选版本、历史版本）、各被试件摘要、在台被试件、导入任务
+    PUT    /adaptive/current            设置在台被试件 {specimen_id}（实时/自动诊断用）
+    POST   /adaptive/specimens          新建被试件 {name, model_code?, serial?, note?, directories?, channel_map?}
+    GET    /adaptive/specimens/<id>     被试件详情：样本、覆盖度、模型版本、基准曲线
+    PUT    /adaptive/specimens/<id>     修改被试件档案
+    DELETE /adaptive/specimens/<id>     删除被试件（含样本与模型）
+    POST   /adaptive/specimens/<id>/import   后台导入已有数据 {path, trusted}
+    POST   /adaptive/specimens/<id>/build    用当前样本重新建立被试件模型（作为候选版本）
+    POST   /adaptive/specimens/<id>/reset    维修后重新学习
+    POST   /adaptive/bench/build        用全部健康样本重新建立台架模型（作为候选版本）
+    POST   /adaptive/models/<id>/activate    启用某个模型版本（确认候选版本或回滚）
+    POST   /adaptive/models/<id>/reject      放弃候选版本
+    PUT    /adaptive/samples/<id>       样本 {excluded?, label?}
     POST   /logs                        前端日志 {source, logs: [{level, message}]}
 
 启动：在仓库根目录执行 ``python -m pump_test_bench.app.services.task_service``
@@ -101,6 +115,7 @@ def list_tasks():
         start_time=_optional_int("start_time"),
         end_time=_optional_int("end_time"),
         mode=request.args.get("mode", "").strip() or None,
+        specimen_id=request.args.get("specimen_id", "").strip() or None,
     ))
 
 
@@ -110,7 +125,12 @@ def create_task():
     directory = resolve_data_dir(data.get("path"))
     file_path = resolve_data_file(str(directory), data.get("file_name"), TABLE_SUFFIXES)
     rel = file_path.relative_to(directory).as_posix()  # 可以是子目录中的文件
-    task = repo.create_task(str(directory), rel, str(data.get("mode", "file")))
+    specimen_id = str(data.get("specimen_id") or "").strip() or None
+    if specimen_id:
+        from pump_test_bench.app.adaptive import store as adaptive_store
+        if not adaptive_store.get_specimen(specimen_id):
+            raise ApiError(f"被试件不存在：{specimen_id}", 404)
+    task = repo.create_task(str(directory), rel, str(data.get("mode", "file")), specimen_id)
     return jsonify(task), 201
 
 
@@ -162,6 +182,124 @@ def download_report(task_id: str):
                      mimetype="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
 
 
+@app.post("/tasks/<task_id>/feedback")
+def task_feedback(task_id: str):
+    from pump_test_bench.app.adaptive import service as adaptive
+    _require_task(task_id)
+    data = json_body()
+    result = adaptive.feedback(task_id, str(data.get("verdict", "")), str(data.get("note", "")), g.user)
+    logger.info("用户 %s 反馈任务 %s：%s", g.user, task_id, result["verdict_text"])
+    return jsonify(result)
+
+
+@app.get("/tasks/<task_id>/feedback")
+def get_task_feedback(task_id: str):
+    from pump_test_bench.app.adaptive import store as adaptive_store
+    _require_task(task_id)
+    return jsonify(adaptive_store.get_feedback(task_id) or {})
+
+
+# ---------------------------------------------------------------- 被试件与两层模型
+def _adaptive(fn, *args):
+    try:
+        return fn(*args)
+    except LookupError as exc:
+        raise ApiError(str(exc), 404) from None
+    except RuntimeError as exc:
+        raise ApiError(str(exc), 409) from None
+
+
+@app.get("/adaptive/status")
+def adaptive_status():
+    from pump_test_bench.app.adaptive import service as adaptive
+    return jsonify(adaptive.status())
+
+
+@app.put("/adaptive/current")
+def adaptive_current():
+    from pump_test_bench.app.adaptive import service as adaptive
+    result = _adaptive(adaptive.set_current, json_body().get("specimen_id"))
+    logger.info("用户 %s 设置在台被试件：%s", g.user, result["current_specimen"])
+    return jsonify(result)
+
+
+@app.post("/adaptive/specimens")
+def adaptive_create():
+    from pump_test_bench.app.adaptive import service as adaptive
+    sp = adaptive.create_specimen(json_body())
+    logger.info("用户 %s 新建被试件 %s（%s）", g.user, sp["id"], sp["name"])
+    return jsonify(sp), 201
+
+
+@app.get("/adaptive/specimens/<specimen_id>")
+def adaptive_detail(specimen_id: str):
+    from pump_test_bench.app.adaptive import service as adaptive
+    return jsonify(_adaptive(adaptive.specimen_detail, specimen_id))
+
+
+@app.put("/adaptive/specimens/<specimen_id>")
+def adaptive_update(specimen_id: str):
+    from pump_test_bench.app.adaptive import service as adaptive
+    return jsonify(_adaptive(adaptive.update_specimen, specimen_id, json_body()))
+
+
+@app.delete("/adaptive/specimens/<specimen_id>")
+def adaptive_delete(specimen_id: str):
+    from pump_test_bench.app.adaptive import service as adaptive
+    _adaptive(adaptive.delete_specimen, specimen_id)
+    logger.info("用户 %s 删除被试件 %s", g.user, specimen_id)
+    return jsonify({"deleted": specimen_id})
+
+
+@app.post("/adaptive/specimens/<specimen_id>/import")
+def adaptive_import(specimen_id: str):
+    from pump_test_bench.app.adaptive import service as adaptive
+    data = json_body()
+    directory = resolve_data_dir(data.get("path"))
+    return jsonify(_adaptive(adaptive.start_import, specimen_id, directory, bool(data.get("trusted")), g.user)), 202
+
+
+@app.post("/adaptive/specimens/<specimen_id>/build")
+def adaptive_build(specimen_id: str):
+    from pump_test_bench.app.adaptive import service as adaptive
+    return jsonify(_adaptive(adaptive.build_specimen, specimen_id))
+
+
+@app.post("/adaptive/specimens/<specimen_id>/reset")
+def adaptive_reset(specimen_id: str):
+    from pump_test_bench.app.adaptive import service as adaptive
+    sp = _adaptive(adaptive.reset_specimen, specimen_id)
+    logger.info("用户 %s 让被试件 %s 重新学习", g.user, specimen_id)
+    return jsonify(sp)
+
+
+@app.post("/adaptive/bench/build")
+def adaptive_bench_build():
+    from pump_test_bench.app.adaptive import service as adaptive
+    return jsonify(adaptive.build_bench())
+
+
+@app.post("/adaptive/models/<int:model_id>/activate")
+def adaptive_activate(model_id: int):
+    from pump_test_bench.app.adaptive import service as adaptive
+    m = _adaptive(adaptive.activate, model_id)
+    logger.info("用户 %s 启用模型版本 %s（%s v%s）", g.user, model_id, m["kind"], m["version"])
+    return jsonify(m)
+
+
+@app.post("/adaptive/models/<int:model_id>/reject")
+def adaptive_reject(model_id: int):
+    from pump_test_bench.app.adaptive import service as adaptive
+    adaptive.reject(model_id)
+    return jsonify({"rejected": model_id})
+
+
+@app.put("/adaptive/samples/<int:sample_id>")
+def adaptive_sample(sample_id: int):
+    from pump_test_bench.app.adaptive import service as adaptive
+    return jsonify(adaptive.update_sample(sample_id, json_body()))
+
+
 # ---------------------------------------------------------------- 诊断设置
 @app.get("/diagnosis/settings")
 def get_diagnosis_settings():
@@ -198,8 +336,11 @@ def diagnosis_history():
     modes = _HISTORY_SOURCES[source]
     since = int((_time.time() - days * 86400) * 1000)
     items = []
+    specimen_id = request.args.get("specimen_id", "").strip() or None
     for item in repo.list_reports(since=since, limit=1000):
         if modes and item["mode"] not in modes:
+            continue
+        if specimen_id and item.get("specimen_id") != specimen_id:
             continue
         m = metrics(item["report"])
         if not m:

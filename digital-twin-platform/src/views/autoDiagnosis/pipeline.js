@@ -49,7 +49,7 @@ export class DiagnosisPipeline {
     let taskId = null
     if (config.autoDiagnosis) {
       const mode = config.diagnosisMode === 'realtime' ? 'realtime' : 'file'
-      taskId = (await createTask(config.dataPath, fileName, mode)).task_id
+      taskId = (await createTask(config.dataPath, fileName, mode, config.specimenId || null)).task_id
       this.log(`已创建任务 ${taskId}`, 'info')
     }
 

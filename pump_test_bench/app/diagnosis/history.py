@@ -25,6 +25,10 @@ def metrics(report: Dict) -> Optional[Dict]:
         return None
     mass = loop.get("mass") or {}
     bal = loop.get("balance") or {}
+    layer = report.get("specimen") or {}
+    iso = loop.get("isolation") or {}
+    # 被试泵出力相对该被试件自身基准的偏离（只在被试件模型启用后有）：实际流量偏移 s
+    output = iso.get("level") if (layer.get("flow_reference") or {}).get("anchor") == "specimen" else None
     return {
         "result": report.get("result"),
         "flow": loop.get("consensus"),
@@ -32,6 +36,9 @@ def metrics(report: Dict) -> Optional[Dict]:
         "meters": {m["column"]: m["corrected"] for m in loop.get("meters", []) if m.get("corrected") is not None},
         "labels": {m["column"]: m.get("label", m["column"]) for m in loop.get("meters", [])},
         "balance": bal.get("corrected"),
+        "specimen": (layer.get("specimen") or {}).get("id"),
+        "specimen_name": (layer.get("specimen") or {}).get("name"),
+        "output": output,
         "mass": {k: mass.get(k) for k in ("column", "label", "deviation", "reference_flow", "mean", "density", "warn")}
         if mass.get("deviation") is not None else None,
     }
@@ -88,6 +95,12 @@ def drift_findings(series: List[Dict], cfg: Dict) -> List[Dict]:
         out.append(_drift("drift", values, opt, "供回油差长期变化",
                           f"供油与回油之差最近几次比最早几次{{dir_big}} {{d:.2f}}%（共 {{n}} 次），{hint}",
                           "balance", "供回油平衡"))
+    outputs = [s["output"] for s in series if s.get("output") is not None]
+    if current.get("output") is not None and outputs:
+        name = current.get("specimen_name") or "被试件"
+        out.append(_drift("output_drift", outputs, opt, "被试泵出力持续变化",
+                          f"“{name}”最近几次诊断的实际流量相对其自身健康基准比最早几次{{dir_high}} {{d:.2f}}%（共 {{n}} 次）"
+                          "，被试泵容积效率在变化（磨损、内泄漏）", "被试泵", "被试泵"))
     if current.get("mass"):
         mass = [s["mass"]["deviation"] for s in series if s.get("mass")]
         out.append(_drift("drift", mass, opt, "质量流量计长期漂移",

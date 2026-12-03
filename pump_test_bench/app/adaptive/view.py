@@ -17,7 +17,7 @@ from typing import Dict, List, Optional, Set
 import numpy as np
 import pandas as pd
 
-from pump_test_bench.app.adaptive import models as md
+from pump_test_bench.app.adaptive import models as md, regression as rg
 from pump_test_bench.app.diagnosis.bench_signals import (INLET_PRESSURE, RETURN_FLOW, RETURN_TEMPERATURE, SPEED,
                                                           SUPPLY_FLOW, SUPPLY_TEMPERATURE, SignalSet)
 from pump_test_bench.app.diagnosis.checks import NOTICE, finding
@@ -90,14 +90,23 @@ def expect(L: Layered, signals: SignalSet, values: Dict[str, float], speed: Opti
     q_spec = md.specimen_flow(L.spec_model, speed, temp, p1) if (L.spec_model and speed) else None
     notes: List[str] = []
     outside: List[str] = []
+    spec_far = []
+    if q_spec:
+        # 远超被试件基准的建模范围：外推不可靠，本次不以被试件基准为参照（不判断出力与温升）
+        limit = float(acfg["specimen"].get("max_extrapolation", 0.25))
+        spec_far = [x for x in md.specimen_outside(L.spec_model, speed, temp, p1) if x[4] > limit]
+        if spec_far:
+            notes.append("工况超出该被试件健康基准的范围（" + "；".join(_outside_text(spec_far, "")) +
+                         "），本次不判断被试泵出力与温升；这次的数据会用于扩展基准")
+            q_spec = None
     if q_spec:
         kind, q = "specimen", q_spec
         spec_out = md.specimen_outside(L.spec_model, speed, temp, p1)
         outside += _outside_text(spec_out, "被试件模型：")
-        anchor = max(L.spec_model["flow"]["sigma"] * _inflation(acfg, spec_out), _floor(acfg, "anchor"))
+        anchor = max(rg.noise(L.spec_model["flow"]) * _inflation(acfg, spec_out), _floor(acfg, "anchor"))
     elif q_aux:
         kind, q = "auxiliary", q_aux
-        anchor = max(min(meters[c]["sigma"] if c in meters else 0.01 for c in aux), _floor(acfg, "anchor"))
+        anchor = max(min(rg.noise(meters[c]) if c in meters else 0.01 for c in aux), _floor(acfg, "anchor"))
     else:
         kind, q, anchor = "none", q_meas, 0.0
     rows: Dict[str, Expected] = {}
@@ -108,6 +117,10 @@ def expect(L: Layered, signals: SignalSet, values: Dict[str, float], speed: Opti
     bench_out = md.bench_outside(bench, q, temp, p1)
     outside += _outside_text(bench_out, "台架模型：")
     infl = _inflation(acfg, bench_out)
+    far_flow = [x for x in bench_out if x[0] == "q" and x[4] > float(acfg["bench"].get("max_extrapolation", 0.1))]
+    if far_flow:
+        notes.append("实际流量超出台架模型的范围（" + "；".join(_outside_text(far_flow, "")) +
+                     "），本次不比较 P5、P6、P9；这次的数据会用于扩展台架模型（新版本需在“被试件与模型”中确认）")
 
     def meta(col):
         s = signals.by_column(col)
@@ -120,20 +133,30 @@ def expect(L: Layered, signals: SignalSet, values: Dict[str, float], speed: Opti
         if m is None:
             notes.append(f"{col} 没有固有偏差数据（台架模型训练时该通道没有读数），按 0 计")
         b = md.meter_bias(m, q, temp)
-        sigma = max((m["sigma"] if m else 0.01) * infl, _floor(acfg, "flow"))
+        sigma = max((rg.noise(m) if m else 0.01) * infl, _floor(acfg, "flow"))
+        off = L.offsets.get(col) if L.spec_model is not None else None
+        if off and off.get("meter"):
+            cap = float(acfg["specimen"].get("meter_offset_cap", 0.01))
+            b += max(-cap, min(cap, off["offset"]))
+            if off.get("sigma") and off["n"] >= int(acfg["coverage"]["min_samples"]):
+                sigma = max(off["sigma"] * infl, _floor(acfg, "flow"))
         unit, comp = meta(col)
         rows[col] = Expected(col, "流量", q * (1 + b), "relative", sigma, "flow", unit or "L/h", comp)
     shrink = acfg["specimen"]["offset_shrink"]
     for col, o in bench["outputs"].items():
-        if col in unusable:
+        if col in unusable or far_flow:
             continue
         off = L.offsets.get(col) or {"offset": 0.0, "n": 0}
         y = md.bench_predict(bench, col, q, temp, p1) + off["offset"]
         value = md.output_value(o, y, values)
         if value is None:
             continue
-        tau = float(o.get("tau", 0.0)) * shrink / (off["n"] + shrink)
-        sigma = math.hypot(o["fit"]["sigma"] * infl, tau)
+        if off.get("sigma") and off["n"] >= int(acfg["coverage"]["min_samples"]):
+            sigma = off["sigma"] * infl          # 该被试件自己的离散（样本够多时）
+        else:
+            prior = float((acfg["bench"].get("offset_prior") or {}).get(o["form"], 0.0))
+            tau = max(float(o.get("tau", 0.0)), prior) * shrink / (off["n"] + shrink)
+            sigma = math.hypot(rg.noise(o["fit"]) * infl, tau)
         unit, comp = meta(col)
         if o["form"] == "log":
             rows[col] = Expected(col, col, value, "relative", max(sigma, _floor(acfg, "pressure")), "pressure",
@@ -144,13 +167,13 @@ def expect(L: Layered, signals: SignalSet, values: Dict[str, float], speed: Opti
             rows[col] = Expected(col, f"{col}（供油段压降）", value, "absolute", max(sigma, _floor(acfg, "difference")),
                                  "pressure", unit or "MPa", comp)
     tr = signals.column(RETURN_TEMPERATURE)
-    rise = md.specimen_rise(L.spec_model, speed, temp, p1) if (L.spec_model and speed) else None
+    rise = md.specimen_rise(L.spec_model, speed, temp, p1) if (L.spec_model and speed and not spec_far) else None
     if tr and tr not in unusable and rise is not None and thermal_steady:
         unit, comp = meta(tr)
         rows[tr] = Expected(tr, "回油温度", temp + rise, "absolute",
-                            max(L.spec_model["rise"]["sigma"], _floor(acfg, "rise")), "temperature", unit or "℃", comp)
+                            max(rg.noise(L.spec_model["rise"]), _floor(acfg, "rise")), "temperature", unit or "℃", comp)
     return Expectation(q, kind, anchor, rows, elastic, outside, notes,
-                       {"aux": q_aux, "measured": q_meas, "specimen": q_spec})
+                       {"aux": q_aux, "measured": q_meas, "specimen": q_spec, "extrapolated": bool(spec_far)})
 
 
 def _mean(seg: pd.DataFrame, col: Optional[str]) -> Optional[float]:
@@ -265,7 +288,9 @@ def layer_info(L: Layered) -> Dict:
         "specimen_model": ({"id": L.spec_meta.get("id"), "version": L.spec_meta.get("version"),
                             "created": L.spec_meta.get("created"), "error": L.spec_model["flow"]["sigma"],
                             "rise": bool(L.spec_model.get("rise_enabled"))} if L.spec_meta else None),
-        "offsets": {c: round(o["offset"], 5) for c, o in L.offsets.items()},
+        "offsets": {c: round(o["offset"], 5) for c, o in L.offsets.items() if not o.get("meter")},
+        "meter_offsets": ({c: round(o["offset"], 5) for c, o in L.offsets.items() if o.get("meter")}
+                          if L.spec_model is not None else {}),
         "channels": L.channels,
         "learning": L.learning,
     }

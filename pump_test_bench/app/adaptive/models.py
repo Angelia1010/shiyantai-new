@@ -59,6 +59,8 @@ def _cell_weights(keys: List[tuple], cap: float) -> np.ndarray:
 
 
 def _output_y(sample: Dict, out: Dict) -> Optional[float]:
+    if out["column"] in (sample.get("exclude_columns") or ()):
+        return None
     v = sample["values"].get(out["column"])
     if v is None:
         return None
@@ -186,7 +188,9 @@ def elasticity(bench: Dict, column: str, q: float, t: float, p1: float) -> Optio
 
 
 def specimen_offsets(samples: List[Dict], bench: Dict, acfg: Dict) -> Dict[str, Dict]:
-    """该被试件的健康样本相对台架模型的安装偏差 {输出列: {offset, n}}。"""
+    """该被试件的健康样本相对台架模型的安装偏差 {输出列: {offset, n, sigma}}。
+    sigma：扣除安装偏差后、该被试件自己的正常离散（逐个留出估计，样本外）；同一个被试件上的离散
+    比所有被试件合在一起的小，样本够多后诊断用它。"""
     shrink = acfg["specimen"]["offset_shrink"]
     out = {}
     for col, o in bench["outputs"].items():
@@ -198,7 +202,28 @@ def specimen_offsets(samples: List[Dict], bench: Dict, acfg: Dict) -> Dict[str, 
                 continue
             r.append(y - bench_predict(bench, col, q, s["temperature"], s["p1"]))
         k = len(r)
-        out[col] = {"offset": float(np.median(r)) * k / (k + shrink) if k else 0.0, "n": k}
+        r = np.asarray(r, dtype=float)
+        sigma = None
+        if k >= 4:
+            loo = [r[i] - float(np.median(np.delete(r, i))) * (k - 1) / (k - 1 + shrink) for i in range(k)]
+            sigma = rg.robust_rms(np.asarray(loo))
+        out[col] = {"offset": float(np.median(r)) * k / (k + shrink) if k else 0.0, "n": k, "sigma": sigma}
+    # 流量计：该被试件学习期内各表相对台架平均固有偏差的偏差（读数 / 实际流量 − 1 − 固有偏差）
+    for col, m in bench["meters"].items():
+        r = []
+        for s in samples:
+            v = s["values"].get(col)
+            if v is None or col not in s["flows"] or s.get("temperature") is None:
+                continue
+            q = flow_reference(s["values"], s["flows"], s["temperature"], bench["meters"])
+            if q:
+                r.append(v / q - 1 - meter_bias(m, q, s["temperature"]))
+        k = len(r)
+        if not k:
+            continue
+        r = np.asarray(r, dtype=float)
+        sigma = rg.robust_rms(np.asarray([r[i] - float(np.median(np.delete(r, i))) for i in range(k)])) if k >= 4 else None
+        out[col] = {"offset": float(np.median(r)) * k / (k + shrink), "n": k, "sigma": sigma, "meter": True}
     return out
 
 
@@ -231,7 +256,16 @@ def build_specimen(samples: List[Dict], bench: Dict, acfg: Dict) -> Tuple[Option
     w = _cell_weights(keys, cov["cell_cap"])
     variables = {"n": n, "t": t, "p": p}
     y = np.log(np.array([r["q"] for r in rows]) / n)
-    flow = rg.select_and_fit(scfg["flow_candidates"], variables, y, w=w, groups=groups, sample_ids=ids)
+    # 油温的影响只有在至少两个油温段各自测过几个转速后才能确定：否则不用含油温的结构
+    by_band: Dict[int, set] = {}
+    for a, b in zip(n, t):
+        by_band.setdefault(_tbin(b, cov.get("band_width", cov["temperature_bin"])), set()).add(round(a / cov["speed_bin"]))
+    bands = [k for k, v in by_band.items() if len(v) >= int(cov.get("band_min_speed_levels", 3))]
+    flow_candidates = scfg["flow_candidates"] if len(bands) >= 2 else \
+        [c for c in scfg["flow_candidates"] if not any("t" in term for term in c)]
+    rise_candidates = scfg["rise_candidates"] if len(bands) >= 2 else \
+        [c for c in scfg["rise_candidates"] if not any("t" in term for term in c)]
+    flow = rg.select_and_fit(flow_candidates, variables, y, w=w, groups=groups, sample_ids=ids)
     if flow is None:
         return None, ["工况变化太少，无法建立每转流量模型"]
     model = {"created": datetime.now().strftime("%Y-%m-%d %H:%M"), "samples": len(rows), "sample_ids": ids,
@@ -242,7 +276,7 @@ def build_specimen(samples: List[Dict], bench: Dict, acfg: Dict) -> Tuple[Option
     rise_rows = [i for i, r in enumerate(rows) if r["rise"] is not None]
     if len(rise_rows) >= cov["min_samples"]:
         yr = np.array([rows[i]["rise"] for i in rise_rows])
-        rise = rg.select_and_fit(scfg["rise_candidates"], {k: v[rise_rows] for k, v in variables.items()}, yr,
+        rise = rg.select_and_fit(rise_candidates, {k: v[rise_rows] for k, v in variables.items()}, yr,
                                  w=w[rise_rows], groups=groups[rise_rows], sample_ids=[ids[i] for i in rise_rows])
         if rise is not None:
             model["rise"] = rise.as_dict()
@@ -285,10 +319,10 @@ def bench_summary(model: Dict) -> Dict:
     for col, o in model["outputs"].items():
         relative = o["form"] == "log"
         outs.append({"column": col, "form": o["form"], "structure": structure_text(o["fit"]),
-                     "error": o["fit"]["sigma"], "unit": "%" if relative else "MPa", "relative": relative,
+                     "error": o["fit"]["sigma"], "noise": rg.noise(o["fit"]), "unit": "%" if relative else "MPa", "relative": relative,
                      "tau": o.get("tau", 0.0), "candidates": o["fit"]["candidates"],
                      "offsets": o.get("train_offsets", {})})
-    meters = [{"column": col, "structure": structure_text(m), "error": m["sigma"], "bias_mean": m["coef"][0],
+    meters = [{"column": col, "structure": structure_text(m), "error": m["sigma"], "noise": rg.noise(m), "bias_mean": m["coef"][0],
                "samples": m["n"], "tau": m.get("tau", 0.0), "offsets": m.get("train_offsets", {})}
               for col, m in model["meters"].items()]
     return {"created": model["created"], "samples": model["samples"], "specimens": model["specimens"],
@@ -299,6 +333,7 @@ def specimen_summary(model: Dict) -> Dict:
     out = {"created": model["created"], "samples": model["samples"], "ranges": model["ranges"],
            "accepted": model.get("accepted", False),
            "flow": {"structure": structure_text(model["flow"]), "error": model["flow"]["sigma"],
+                    "noise": rg.noise(model["flow"]),
                     "candidates": model["flow"]["candidates"], "outliers": model["flow"]["outliers"]}}
     if model.get("rise"):
         out["rise"] = {"structure": structure_text(model["rise"]), "error": model["rise"]["sigma"],

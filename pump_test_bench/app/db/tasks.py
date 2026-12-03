@@ -37,12 +37,13 @@ CREATE TABLE IF NOT EXISTS diagnosis_tasks (
     created_at  INTEGER NOT NULL,
     updated_at  INTEGER NOT NULL,
     report_json TEXT,
-    report_docx BLOB
+    report_docx BLOB,
+    specimen_id TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_tasks_created_at ON diagnosis_tasks (created_at DESC);
 """
 
-_LIST_COLUMNS = "task_id, mode, path, file_name, status, result, error, created_at, updated_at"
+_LIST_COLUMNS = "task_id, mode, path, file_name, status, result, error, created_at, updated_at, specimen_id"
 
 
 def _now_ms() -> int:
@@ -73,7 +74,12 @@ def init_db() -> None:
     with _connect() as conn:
         conn.execute("PRAGMA journal_mode=WAL")
         conn.executescript(_SCHEMA)
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(diagnosis_tasks)").fetchall()}
+        if "specimen_id" not in cols:   # 旧数据库：增加被试件列
+            conn.execute("ALTER TABLE diagnosis_tasks ADD COLUMN specimen_id TEXT")
         _migrate_legacy(conn)
+    from pump_test_bench.app.adaptive import store as adaptive_store
+    adaptive_store.init_db()
 
 
 LEGACY_DB_NAME = "your_database_file.db"
@@ -144,18 +150,24 @@ def new_task_id() -> str:
     return datetime.now().strftime("%Y%m%d%H%M%S") + "-" + uuid.uuid4().hex[:6]
 
 
-def create_task(path: str, file_name: str, mode: str) -> Dict:
+def create_task(path: str, file_name: str, mode: str, specimen_id: Optional[str] = None) -> Dict:
+    """specimen_id：指定被试件（不指定时诊断时按目录、在台被试件识别）。"""
     if mode not in MODES:
         raise ValueError(f"mode 只能是 {', '.join(MODES)}")
     now = _now_ms()
     task_id = new_task_id()
     with _connect() as conn:
         conn.execute(
-            "INSERT INTO diagnosis_tasks (task_id, mode, path, file_name, status, created_at, updated_at) "
-            "VALUES (?,?,?,?,?,?,?)",
-            (task_id, mode, path, file_name, STATUS_CREATED, now, now),
+            "INSERT INTO diagnosis_tasks (task_id, mode, path, file_name, status, created_at, updated_at, specimen_id) "
+            "VALUES (?,?,?,?,?,?,?,?)",
+            (task_id, mode, path, file_name, STATUS_CREATED, now, now, specimen_id or None),
         )
     return get_task(task_id)
+
+
+def set_specimen(task_id: str, specimen_id: Optional[str]) -> None:
+    with _connect() as conn:
+        conn.execute("UPDATE diagnosis_tasks SET specimen_id=? WHERE task_id=?", (specimen_id, task_id))
 
 
 def get_task(task_id: str) -> Optional[Dict]:
@@ -172,6 +184,7 @@ def list_tasks(
     start_time: Optional[int] = None,
     end_time: Optional[int] = None,
     mode: Optional[str] = None,
+    specimen_id: Optional[str] = None,
 ) -> Dict:
     if page < 1:
         raise ValueError("page 从 1 开始")
@@ -189,6 +202,9 @@ def list_tasks(
     if mode:
         where.append("mode = ?")
         params.append(mode)
+    if specimen_id:
+        where.append("specimen_id = ?")
+        params.append(specimen_id)
     if start_time is not None:
         where.append("created_at >= ?")
         params.append(start_time)
@@ -254,7 +270,7 @@ def list_reports(since: Optional[int] = None, limit: int = 500, exclude: Optiona
         params.append(exclude)
     with _connect() as conn:
         rows = conn.execute(
-            f"SELECT task_id, file_name, mode, updated_at, report_json FROM diagnosis_tasks "
+            f"SELECT task_id, file_name, mode, updated_at, report_json, specimen_id FROM diagnosis_tasks "
             f"WHERE {' AND '.join(where)} ORDER BY updated_at DESC LIMIT ?", params + [limit]).fetchall()
     out = []
     for row in reversed(rows):
@@ -263,5 +279,5 @@ def list_reports(since: Optional[int] = None, limit: int = 500, exclude: Optiona
         except ValueError:
             continue
         out.append({"task_id": row["task_id"], "file_name": row["file_name"], "mode": row["mode"],
-                    "updated_at": row["updated_at"], "report": report})
+                    "updated_at": row["updated_at"], "report": report, "specimen_id": row["specimen_id"]})
     return out

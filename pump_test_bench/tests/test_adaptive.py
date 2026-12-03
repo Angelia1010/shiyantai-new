@@ -1,0 +1,239 @@
+"""两层模型与被试件自主学习：回归引擎、通道自检、样本与质量门槛、识别、学习流程、接口。"""
+from functools import lru_cache
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from pump_test_bench.app.adaptive import channels, regression as rg, samples as sm
+from pump_test_bench.app.adaptive.config import load_adaptive_config
+from pump_test_bench.app.diagnosis.config import load_config
+
+REPO = Path(__file__).resolve().parents[2]
+A_DIR = REPO / "标准台性能录取数据"
+B_DIR = REPO / "试验数据保存"
+
+
+@lru_cache(maxsize=16)
+def _read(path: Path) -> pd.DataFrame:
+    from pump_test_bench.app.core.data_reader import read_table
+    return read_table(path)[1]
+
+
+def frame(path: Path) -> pd.DataFrame:
+    return _read(path).copy()
+
+
+@pytest.fixture()
+def adaptive_env(env):
+    """独立的数据库：初始化时导入随代码提供的被试件、样本与模型。"""
+    from pump_test_bench.app.adaptive import store
+    from pump_test_bench.app.db import tasks as repo
+    store.reset_cache()
+    repo.init_db()
+    yield env
+    store.reset_cache()
+
+
+# ---------------------------------------------------------------- 回归引擎
+def test_structure_selection_prefers_simplest_adequate_model():
+    rng = np.random.default_rng(1)
+    x = rng.uniform(-1, 1, 80)
+    t = rng.uniform(15, 45, 80)
+    y = 0.5 + 0.3 * x + 0.1 * x ** 2 + rng.normal(0, 0.01, 80)          # 与油温无关
+    fit = rg.select_and_fit([["q"], ["q", "q2"], ["q", "q2", "t"], ["q", "q2", "t", "qt"]], {"q": x, "t": t}, y,
+                            groups=np.floor(t / 5))
+    assert fit.terms == ["q", "q2"]
+    assert fit.sigma == pytest.approx(0.01, rel=0.4) and fit.sigma_loo <= fit.sigma * 1.2
+
+
+def test_robust_fit_ignores_a_bad_sample():
+    x = np.linspace(-1, 1, 30)
+    y = 2 + x
+    y[5] += 5.0                                                           # 一个坏样本
+    fit = rg.select_and_fit([["q"]], {"q": x}, y, sample_ids=list(range(30)))
+    assert rg.predict(fit.as_dict(), {"q": 0.5}) == pytest.approx(2.5, abs=0.02)
+    assert 5 in fit.outliers
+
+
+def test_outside_reports_extrapolation():
+    fit = rg.select_and_fit([["n"]], {"n": np.linspace(1000, 3000, 20)}, np.linspace(0, 1, 20)).as_dict()
+    assert not rg.outside(fit, {"n": 2000})
+    (name, value, lo, hi, d), = rg.outside(fit, {"n": 4000})
+    assert name == "n" and d == pytest.approx(0.5)
+
+
+# ---------------------------------------------------------------- 通道自检
+def test_dead_primary_channel_is_replaced():
+    df = frame(B_DIR / "N2000-P0.15.txt")                 # 供油流量1-2 全程为 0，读数在 1-1
+    cfg, notes, used = channels.resolve(df, load_config(), load_adaptive_config())
+    assert used["supply_flow"] == "供油流量1-1" and used["return_flow"] == "回油流量1-2"
+    sig = next(s for s in cfg["signals"] if s["key"] == "supply_flow")
+    assert sig["column"] == "供油流量1-1" and notes[0]["reason"] == "全程没有读数"
+
+
+def test_dropout_mid_test_is_not_a_dead_channel():
+    df = frame(A_DIR / "标准台性能录取数据" / "36-38摄氏度" / "S4975-P0.15.txt")
+    df.loc[len(df) // 2:, "供油流量1-2"] = 0.0                # 中途断线：要报故障，不能换通道
+    _, notes, used = channels.resolve(df, load_config(), load_adaptive_config())
+    assert used["supply_flow"] == "供油流量1-2" and not notes
+
+
+def test_pinned_channel_wins_when_alive():
+    df = frame(A_DIR / "标准台性能录取数据" / "36-38摄氏度" / "S4975-P0.15.txt")
+    _, notes, used = channels.resolve(df, load_config(), load_adaptive_config(), {"supply_flow": "供油流量1-1"})
+    assert used["supply_flow"] == "供油流量1-1" and notes[0]["reason"] == "被试件档案中指定"
+
+
+# ---------------------------------------------------------------- 样本与质量门槛
+def test_samples_and_quality_gates():
+    acfg, cfg = load_adaptive_config(), load_config()
+    good = sm.extract(frame(B_DIR / "N2000-P0.15.txt"), acfg, cfg, [0.1, 0.15, 0.25])
+    assert len(good) == 1 and good[0]["quality"]["ok"]
+    assert "供油流量1-2" not in good[0]["flows"] and good[0]["speed"] == pytest.approx(2009, abs=2)
+    drifting = sm.extract(frame(B_DIR / "N1500-P0.25-T35.txt"), acfg, cfg, [0.1, 0.15, 0.25])
+    short = sm.extract(frame(B_DIR / "N1000-P0.1-T25.txt"), acfg, cfg, [0.1, 0.15, 0.25])
+    assert not short                                          # 1.8 秒的文件：没有稳定段
+    assert all(not s["quality"]["ok"] for s in drifting) or all(s["temperature_drift"] <= 3 for s in drifting)
+
+
+def test_two_operating_points_in_one_file_give_two_samples():
+    a = frame(A_DIR / "标准台性能录取数据" / "36-38摄氏度" / "S1295-P0.15.txt")
+    b = frame(A_DIR / "标准台性能录取数据" / "36-38摄氏度" / "S9980-P0.15.txt")
+    both = pd.concat([a, b], ignore_index=True)
+    found = sm.extract(both, load_adaptive_config(), load_config(), [0.1, 0.15, 0.25])
+    assert len(found) == 2 and sorted(round(s["speed"], -2) for s in found) == [1000, 3000]
+
+
+# ---------------------------------------------------------------- 识别
+def test_directory_name_skips_condition_folders():
+    from pump_test_bench.app.adaptive.identify import directory_name
+    acfg = load_adaptive_config()
+    assert directory_name("/data", "标准台性能录取数据/45-50摄氏度/S1295-P0.10.txt", acfg) == "标准台性能录取数据"
+    assert directory_name("/x/试验数据保存", "N1000-P0.1.txt", acfg) == "试验数据保存"
+    assert directory_name("/x/被试件3/20261102数据（15-25摄氏度）", "a.txt", acfg) == "被试件3"
+
+
+# ---------------------------------------------------------------- 诊断（随代码提供的默认状态）
+def test_new_specimen_data_is_normal_with_its_own_baseline():
+    from pump_test_bench.app.diagnosis.engine import diagnose_frame
+    for name in ("N1500-P0.15.txt", "N2500-P0.15-T35.txt", "N3000-P0.25.txt"):
+        body = diagnose_frame(frame(B_DIR / name), task_path=str(B_DIR), file_name=name)
+        layer = body["specimen"]
+        assert body["result"] == "normal", (name, body["summary"])
+        assert layer["specimen"]["name"] == "试验数据保存" and layer["flow_reference"]["anchor"] == "specimen"
+        assert any(f["title"] == "诊断通道已自动切换" for f in body["findings"])
+
+
+def test_pump_wear_on_new_specimen_is_measured_against_its_own_baseline():
+    from pump_test_bench.app.diagnosis.engine import diagnose_frame
+    from pump_test_bench.tools.validate_adaptive import _inject
+    df = _inject(frame(B_DIR / "N2000-P0.15.txt"), "pump_wear", {"ratio": 0.08}, "供油流量1-1", "回油流量1-2")
+    body = diagnose_frame(df, task_path=str(B_DIR), file_name="N2000-P0.15.txt")
+    assert body["result"] in ("warning", "abnormal") and body["causes"][0]["name"] == "被试泵出力低于预期"
+    assert body["loops"][0]["isolation"]["level"] == pytest.approx(-0.08, abs=0.02)
+
+
+def test_unknown_specimen_is_diagnosed_on_bench_layer_only():
+    """没有被试件信息：只按台架模型诊断，不判断被试泵出力（流量差 30% 也不报出力问题）。"""
+    from pump_test_bench.app.diagnosis.engine import diagnose_frame
+    df = frame(B_DIR / "N3000-P0.15.txt")
+    body = diagnose_frame(df, task_path="/somewhere/新来的被试件", file_name="N3000-P0.15.txt")
+    assert body["specimen"]["specimen"] is None and body["specimen"]["flow_reference"]["anchor"] == "auxiliary"
+    assert body["result"] == "normal"
+    assert any(f["title"] == "未指定被试件" for f in body["findings"])
+
+
+def test_wrong_specimen_is_flagged():
+    from pump_test_bench.app.adaptive import store
+    from pump_test_bench.app.diagnosis.engine import diagnose_frame
+    a = next(s for s in store.list_specimens() if s["name"] == "标准台性能录取数据")
+    body = diagnose_frame(frame(B_DIR / "N3000-P0.15.txt"), specimen=a["id"])
+    assert any(f["title"] == "流量特性与所选被试件明显不符" for f in body["findings"])
+
+
+# ---------------------------------------------------------------- 学习流程（独立数据库）
+def test_learning_flow_creates_specimen_and_builds_model(adaptive_env, tmp_path):
+    """新目录的数据逐个诊断：按目录名自动建档 → 学习期只诊断台架部分 → 覆盖达标后自动建立并启用。"""
+    from pump_test_bench.app.adaptive import learning, store
+    from pump_test_bench.app.diagnosis.runner import diagnose_and_learn
+    names = sorted(p.name for p in B_DIR.glob("*.txt"))
+    events, results = [], []
+    for name in names:
+        task = {"task_id": None, "path": str(tmp_path / "被试件X"), "file_name": name, "mode": "file"}
+        body = diagnose_and_learn(task, frame(B_DIR / name))
+        results.append(body["result"])
+        events += (body.get("learning") or {}).get("events", [])
+    sp = next(s for s in store.list_specimens() if s["name"] == "被试件X")
+    assert sp["directories"] == ["被试件X"]
+    assert results.count("normal") >= len(results) - 4      # 其余为 P1 偏离设定档位（数据本身的问题）
+    cov = learning.coverage(learning.specimen_samples(sp), load_adaptive_config())
+    models = store.list_models("specimen", sp["id"])
+    assert sp["state"] == "ready", (events, cov["missing"], cov["bands"], [(m["status"], m["notes"]) for m in models])
+    assert any("已自动建立并启用" in e for e in events)
+    # 维修后重新学习：原模型归档，回到学习中
+    learning.reset_specimen(sp["id"])
+    sp = store.get_specimen(sp["id"])
+    assert sp["state"] == "learning" and not store.active_model("specimen", sp["id"])
+    assert any(m["status"] == "archived" for m in store.list_models("specimen", sp["id"]))
+
+
+def test_bench_candidate_needs_confirmation(adaptive_env):
+    from pump_test_bench.app.adaptive import learning, store
+    before = store.active_model("bench")
+    row, _ = learning.build_bench_model("manual")
+    assert row["status"] == "candidate" and store.active_model("bench")["id"] == before["id"]
+    assert row["summary"]["comparison"]["outputs"]
+    store.activate_model(row["id"])
+    assert store.active_model("bench")["id"] == row["id"]
+    store.activate_model(before["id"])                         # 回滚
+    assert store.active_model("bench")["id"] == before["id"]
+
+
+# ---------------------------------------------------------------- 接口
+def test_adaptive_api(adaptive_env, token):
+    from pump_test_bench.app.services.task_service import app
+    client = app.test_client()
+    h = {"X-Token": token}
+    st = client.get("/adaptive/status", headers=h).get_json()
+    assert st["bench"]["version"] >= 1 and {s["name"] for s in st["specimens"]} >= {"标准台性能录取数据", "试验数据保存"}
+    r = client.post("/adaptive/specimens", headers=h, json={"name": "CB-01", "model_code": "CB", "directories": ["cb01"]})
+    assert r.status_code == 201
+    sid = r.get_json()["id"]
+    dup = client.post("/adaptive/specimens", headers=h, json={"name": "CB-02", "directories": ["cb01"]})
+    assert dup.status_code == 400 and "已对应" in dup.get_json()["error"]
+    assert client.put(f"/adaptive/specimens/{sid}", headers=h,
+                      json={"channel_map": {"supply_flow": "供油流量1-1"}}).get_json()["channel_map"] == {"supply_flow": "供油流量1-1"}
+    bad = client.put(f"/adaptive/specimens/{sid}", headers=h, json={"channel_map": {"supply_flow": "P5低压压力"}})
+    assert bad.status_code == 400
+    assert client.put("/adaptive/current", headers=h, json={"specimen_id": sid}).get_json()["current_specimen"] == sid
+    detail = client.get(f"/adaptive/specimens/{sid}", headers=h).get_json()
+    assert detail["state"] == "learning" and detail["coverage"]["missing"]
+    ready = next(s for s in st["specimens"] if s["state"] == "ready")
+    assert client.get(f"/adaptive/specimens/{ready['id']}", headers=h).get_json()["curves"]["lines"]
+    assert client.get("/adaptive/specimens/nope", headers=h).status_code == 404
+    assert client.delete(f"/adaptive/specimens/{sid}", headers=h).status_code == 200
+
+
+def test_task_with_specimen_and_feedback(adaptive_env, token):
+    import shutil
+    from pump_test_bench.app.services.task_service import app
+    from pump_test_bench.app.adaptive import store
+    client = app.test_client()
+    h = {"X-Token": token}
+    folder = adaptive_env / "试验数据保存"
+    folder.mkdir()
+    shutil.copy(B_DIR / "N2000-P0.15.txt", folder / "N2000-P0.15.txt")
+    task = client.post("/tasks", headers=h, json={"path": str(adaptive_env), "file_name": "试验数据保存/N2000-P0.15.txt"}).get_json()
+    report = client.post(f"/tasks/{task['task_id']}/diagnose", headers=h).get_json()
+    assert report["result"] == "normal" and report["specimen"]["specimen"]["name"] == "试验数据保存"
+    assert report["learning"]["samples"]
+    listed = client.get("/tasks", headers=h).get_json()["items"][0]
+    assert listed["specimen_id"] == report["specimen"]["specimen"]["id"]
+    fb = client.post(f"/tasks/{task['task_id']}/feedback", headers=h, json={"verdict": "confirmed"}).get_json()
+    assert fb["samples"] >= 1 and fb["verdict_text"] == "确认故障"
+    assert all(s["label"] == "fault" for s in store.list_samples() if s.get("task_id") == task["task_id"])
+    assert client.get(f"/tasks/{task['task_id']}/feedback", headers=h).get_json()["verdict"] == "confirmed"
+    hist = client.get(f"/diagnosis/history?source=all&specimen_id={listed['specimen_id']}", headers=h).get_json()
+    assert hist["items"] and hist["items"][0]["specimen"] == listed["specimen_id"]

@@ -75,6 +75,24 @@
             </el-form-item>
           </el-col>
         </el-row>
+        <el-row :gutter="20">
+          <el-col :span="16">
+            <el-form-item label="被试件">
+              <el-select v-model="localConfig.specimenId" clearable filterable placeholder="自动识别（按数据目录；实时模式按在台被试件）" style="width: 100%">
+                <el-option v-for="s in specimens" :key="s.id" :label="s.name" :value="s.id">
+                  <span>{{ s.name }}</span>
+                  <span class="opt-state">{{ s.state_text }}{{ s.model_code ? ' · ' + s.model_code : '' }}</span>
+                </el-option>
+              </el-select>
+            </el-form-item>
+          </el-col>
+          <el-col :span="8">
+            <div class="specimen-tip">
+              被试件模型学习中时只诊断台架部分；
+              <el-button type="text" style="padding: 0" @click="$router.push('/specimens')">被试件与模型</el-button>
+            </div>
+          </el-col>
+        </el-row>
         <div class="form-tip">
           <template v-if="localConfig.diagnosisMode === 'realtime'">
             <i class="el-icon-info"></i> 实时监控模式：持续监控文件夹，新文件出现时自动诊断
@@ -137,6 +155,7 @@
 <script>
 import { getDataDirs } from '@/api/files'
 import { MODE_LABELS, getSimulationStatus } from '@/api/simulation'
+import { getAdaptiveStatus } from '@/api/adaptive'
 
 export default {
   name: 'ConfigStep',
@@ -149,10 +168,12 @@ export default {
   data() {
     return {
       simStatus: null,
+      specimens: [],
       MODE_LABELS
     }
   },
   created() {
+    getAdaptiveStatus().then(st => { this.specimens = st.specimens || [] }).catch(() => {})
     getSimulationStatus().then(st => {
       this.simStatus = st
       for (const m of st.models) {
@@ -191,6 +212,17 @@ export default {
 </script>
 
 <style scoped>
+.opt-state {
+  float: right;
+  color: #8492a6;
+  font-size: 12px;
+  margin-left: 12px;
+}
+.specimen-tip {
+  font-size: 12px;
+  color: #909399;
+  line-height: 36px;
+}
 .sim-info {
   font-size: 13px;
   color: #606266;

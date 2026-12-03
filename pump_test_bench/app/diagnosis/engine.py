@@ -208,6 +208,7 @@ def analyze(df: pd.DataFrame, cfg: Dict, baseline: Optional[Dict] = None,
         findings += flow.findings
         findings += section_checks.supply_section(signals, status, view, cfg, True)
         findings += section_checks.temperature_rise(signals, status, view, cfg, True, seg)
+        findings += section_checks.temperature_pairs(signals, status, cfg, seg)
     findings += _model_notices(view, active)
     findings += view.notices
     findings += _segment_notice(segment, active)

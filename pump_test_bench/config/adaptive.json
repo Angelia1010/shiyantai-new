@@ -139,7 +139,14 @@
     ],
     "min_samples": 12,
     "candidate_after_samples": 10,
-    "candidate_range_extension": 0.05
+    "candidate_range_extension": 0.05,
+    "offset_prior": {
+      "log": 0.015,
+      "difference": 0.002
+    },
+    "_offset_prior": "新被试件安装偏差的先验离散（P5/P6 为相对值，P9−P1 为 MPa）。台架模型见过的被试件少（估计的离散不可靠）时取 max(估计值, 先验)，样本积累后由该被试件自己的偏差代替",
+    "max_extrapolation": 0.1,
+    "_max_extrapolation": "实际流量超出台架模型建模范围（按 ln 流量计，超出部分占范围的比例）超过该值时，本次不比较 P5、P6、P9（外推不可靠）；数据仍入库，用于扩展台架模型"
   },
   "specimen": {
     "_说明": "被试件模型。flow：ln(实际流量 ÷ 电传转速)，即每转流量（与容积效率成正比）；temperature_rise：回油温度 − 供油温度。变量：n = 电传转速，t = 油温，p = P1",
@@ -194,7 +201,13 @@
       ]
     ],
     "offset_shrink": 3,
-    "_offset_shrink": "台架输出在该被试件上的安装偏差 = 中位残差 × n/(n + offset_shrink)，样本少时向 0 收缩"
+    "_offset_shrink": "台架输出在该被试件上的安装偏差 = 中位残差 × n/(n + offset_shrink)，样本少时向 0 收缩",
+    "max_extrapolation": 0.25,
+    "_max_extrapolation": "工况超出被试件基准的建模范围（超出部分占范围的比例）超过该值时，本次不判断被试泵出力与温升（外推不可靠），样本用于扩展基准",
+    "extension_tolerance": 2.0,
+    "_extension_tolerance": "扩展基准：新覆盖一个油温段后自动重建；新模型在原范围内与原模型相差不超过 max(该倍数 × 原误差, 1%) 时自动启用（原范围的基准不变，磨损不会被吸收），否则作为候选版本等确认",
+    "meter_offset_cap": 0.01,
+    "_meter_offset_cap": "被试件模型启用后，各流量计相对台架平均固有偏差的偏差按该被试件学习期的数据扣除（之后与它自己比较）；超过该值的部分不扣除（学习期内就有的明显偏差仍会报出）"
   },
   "quality": {
     "_说明": "样本进入训练的门槛（每个稳定段一条样本）",
@@ -205,14 +218,18 @@
     "min_flow": 20
   },
   "coverage": {
-    "_说明": "被试件模型自动建立的条件：合格样本数、不同转速档数、转速范围（最高/最低）、油温跨度（℃）",
+    "_说明": "被试件模型自动建立的条件：合格样本数、不同转速档数、转速范围（最高/最低）、油温跨度（℃），以及至少 min_temperature_bands 个油温段各有不少于 band_min_speed_levels 个转速档（只有一两个样本的油温段不能确定油温的影响）",
     "min_samples": 12,
     "min_speed_levels": 4,
     "min_speed_ratio": 2.0,
     "min_temperature_span": 8.0,
     "speed_bin": 250,
     "temperature_bin": 5,
-    "cell_cap": 3
+    "cell_cap": 3,
+    "min_temperature_bands": 2,
+    "band_min_speed_levels": 3,
+    "band_width": 10,
+    "_band_width": "判断“完整测过的油温段”时油温段的宽度（℃）。一次升温测试中油温常在几度内漂移，按 10 ℃ 分段"
   },
   "acceptance": {
     "_说明": "被试件模型启用的条件：每转流量的交叉验证误差（相对）不超过 max_flow_error；温升模型误差超过 max_rise_error（℃）时不启用温升检查",

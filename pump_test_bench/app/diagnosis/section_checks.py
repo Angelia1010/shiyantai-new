@@ -77,6 +77,35 @@ def _pair(seg, col: str, alt: Optional[str], value: float, tol: float):
     return m, abs(m - value) <= tol
 
 
+def temperature_pairs(signals: SignalSet, status: Dict[str, SensorStatus], cfg: Dict, seg) -> List[Dict]:
+    """同位置的两只温度传感器读数不一致：其中一只偏了（与油温是否稳定无关）。
+    诊断信号（供油温度1-2、回油温度1-1）与它的冗余传感器比较，超过 pair_warn / pair_alarm 报出。"""
+    th = cfg["thresholds"]["temperature_rise"]
+    redundant = th.get("redundant") or {}
+    warn, alarm = float(th.get("pair_warn", 3.0)), float(th.get("pair_alarm", 6.0))
+    out = []
+    for key in (SUPPLY_TEMPERATURE, RETURN_TEMPERATURE):
+        col = _usable(signals, status, key)
+        if not col or col not in redundant:
+            continue
+        alt, _ = _pair(seg, col, redundant[col], status[col].mean, 0.0)
+        if alt is None:
+            continue
+        d = status[col].mean - alt
+        sev = grade(d, warn, alarm)
+        if sev == INFO:
+            continue
+        s = signals.by_column(col)
+        f = finding("temperature_pair", sev, "温度传感器读数不一致",
+                    f"{col} 读数 {status[col].mean:.1f} ℃，同位置的 {redundant[col]} 为 {alt:.1f} ℃，相差 {d:+.1f} ℃。"
+                    f"两只传感器测的是同一处油温，其中一只偏了；{col} 参与诊断，更可能需要检查的是它"
+                    "（热电阻老化、接线电阻、没有插到油里）",
+                    col, col, s.component if s else None, d, f"预警 ±{warn:.1f} ℃，异常 ±{alarm:.1f} ℃")
+        f["hypotheses"] = [f"{col} 传感器{'偏高' if d > 0 else '偏低'}", f"{redundant[col]} 传感器{'偏低' if d > 0 else '偏高'}"]
+        out.append(f)
+    return out
+
+
 def temperature_rise(signals: SignalSet, status: Dict[str, SensorStatus], view: ModelView, cfg: Dict,
                      scaled: bool, seg=None) -> List[Dict]:
     tr, ts = _usable(signals, status, RETURN_TEMPERATURE), _usable(signals, status, SUPPLY_TEMPERATURE)
@@ -94,6 +123,9 @@ def temperature_rise(signals: SignalSet, status: Dict[str, SensorStatus], view: 
     redundant, tol = th.get("redundant") or {}, float(th.get("pair_tolerance", 1.5))
     r_alt, r_ok = _pair(seg, tr, redundant.get(tr), measured, tol)
     s_alt, s_ok = _pair(seg, ts, redundant.get(ts), supply, tol)
+    pair_warn = float(th.get("pair_warn", 3.0))
+    if (r_alt is not None and abs(measured - r_alt) > pair_warn) or (s_alt is not None and abs(supply - s_alt) > pair_warn):
+        return []   # 传感器不一致已由 temperature_pairs 报出，温升偏离只是它的后果
     checked = []
     if r_alt is not None:
         checked.append(f"{redundant[tr]} {r_alt:.1f} ℃（与 {tr} {'一致' if r_ok else f'相差 {measured - r_alt:+.1f} ℃'}）")

@@ -8,7 +8,8 @@
 交叉验证：按组留出（组 = 被试件 × 油温段）；组少于 3 个时按样本留一。同一文件内的数据高度相关，
 按行随机划分会严重高估精度，所以一个稳定段只算一个样本。
 结构选择：取交叉验证误差最小的结构；更简单的结构误差不超过它的 (1 + tolerance) 倍时取更简单的。
-离散 σ = 选中结构的交叉验证误差（稳健均方根），作为诊断时的“正常离散”。
+两种误差：sigma = 按组留出的误差（预测没测过的油温段，偏保守），用于选结构与验收；
+sigma_loo = 逐个样本留出的误差（建模范围内的插值误差），诊断时作为建模范围内的“正常离散”。
 """
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Sequence, Tuple
@@ -131,6 +132,7 @@ class Fitted:
     scale: Dict[str, float]
     ranges: Dict[str, List[float]]
     sigma: float
+    sigma_loo: float
     fit_rms: float
     n: int
     groups: int
@@ -175,13 +177,19 @@ def select_and_fit(candidates: Sequence[Sequence[str]], variables: Dict[str, np.
     coef = weighted_fit(design(chosen["terms"], _z(variables, center, scale), n), y, w, ridge)
     fit_r = y - design(chosen["terms"], _z(variables, center, scale), n) @ coef
     e = chosen["_e"]
+    loo = cv_residuals(chosen["terms"], variables, y, w, np.arange(n), ridge)
     s = robust_scale(e)
     outliers = [int(ids[i]) for i in np.flatnonzero(np.abs(e) > 4 * s)] if s > 0 else []
     return Fitted(
         terms=chosen["terms"], coef=[float(c) for c in coef], center=center, scale=scale,
         ranges={k: [float(np.min(v)), float(np.max(v))] for k, v in variables.items()},
-        sigma=float(chosen["cv"]), fit_rms=robust_rms(fit_r), n=n, groups=int(len(np.unique(groups))),
+        sigma=float(chosen["cv"]), sigma_loo=float(max(robust_rms(loo), robust_rms(fit_r))), fit_rms=robust_rms(fit_r), n=n, groups=int(len(np.unique(groups))),
         candidates=[{"terms": t["terms"], "cv": round(float(t["cv"]), 6)} for t in tried], outliers=outliers)
+
+
+def noise(model: Dict) -> float:
+    """诊断用的正常离散：建模范围内的插值误差（旧版本的模型没有时用按组留出的误差）。"""
+    return float(model.get("sigma_loo") or model["sigma"])
 
 
 def predict(model: Dict, values: Dict[str, float]) -> float:
