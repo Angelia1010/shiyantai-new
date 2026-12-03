@@ -59,21 +59,25 @@ class FlowResult:
 
 # --------------------------------------------------------------------------- 阈值与离散
 def _sigma(ctx: FlowContext, key: str, kind: str) -> float:
+    """观测量的正常离散：两层模型给出的（交叉验证误差）优先，其次健康基准，最后配置的默认值。"""
     iso_cfg = ctx.cfg["isolation"]
-    learned = ((ctx.baseline or {}).get("isolation") or {}).get("sigma", {}).get(key)
     floor = iso_cfg.get("sigma_floor", {}).get(kind, 0.0)
+    if key in ctx.view.obs_sigma:
+        return max(ctx.view.obs_sigma[key], floor)
+    learned = ((ctx.baseline or {}).get("isolation") or {}).get("sigma", {}).get(key)
     return max(learned or iso_cfg["sigma"].get(key, 0.01), floor)
 
 
 def _limits(ctx: FlowContext, kind: str, sigma: float) -> Tuple[float, float]:
-    th = ctx.cfg["thresholds"]["faults"][kind]
-    if (ctx.baseline or {}).get("isolation"):
-        return max(th["warn"], 4 * sigma), max(th["alarm"], 8 * sigma)
+    th = ctx.cfg["thresholds"]["faults"].get(kind) or ctx.cfg["thresholds"]["faults"]["flow_change"]
+    if (ctx.baseline or {}).get("isolation") or ctx.view.obs_sigma:
+        kw, ka = ctx.view.limit_k
+        return max(th["warn"], kw * sigma), max(th["alarm"], ka * sigma)
     return th["warn"], th["alarm"]
 
 
 def _cause_sigma(ctx: FlowContext, cause: iso.Cause, obs: Dict[str, iso.Observation]) -> float:
-    if cause.kind == hy.FLOW_CHANGE:
+    if cause.kind in (hy.FLOW_CHANGE, hy.REFERENCE):
         return obs[hy.ANCHOR].sigma
     return max(obs[k].sigma for k in cause.keys if k in obs)
 
@@ -129,8 +133,10 @@ def _observations(ctx: FlowContext, readings: Dict[str, float]) -> Tuple[List[is
             elastic = ctx.view.elasticity.get(col, 0.8)
             pressures[col] = elastic
             obs.append(iso.Observation(col, e.residual(readings[col]), _sigma(ctx, col, "pressure"), elastic))
-    obs.append(iso.Observation(hy.ANCHOR, 0.0, _sigma(ctx, hy.ANCHOR, "anchor")))
-    return obs, hy.Layout(S or ctx.signals.column(SUPPLY_FLOW), R or ctx.signals.column(RETURN_FLOW), pressures, {})
+    if ctx.view.anchor_kind != "none":
+        obs.append(iso.Observation(hy.ANCHOR, 0.0, _sigma(ctx, hy.ANCHOR, "anchor")))
+    return obs, hy.Layout(S or ctx.signals.column(SUPPLY_FLOW), R or ctx.signals.column(RETURN_FLOW), pressures, {},
+                          ctx.view.anchor_kind)
 
 
 def _isolate(ctx: FlowContext, obs: List[iso.Observation], layout: hy.Layout) -> Optional[iso.Isolation]:
@@ -173,6 +179,10 @@ def _second_tier(ctx: FlowContext, result: iso.Isolation, obs: List[iso.Observat
 
 
 # --------------------------------------------------------------------------- 结论
+def _anchor_label(ctx: FlowContext) -> str:
+    return {"auxiliary": "辅助流量计参照", "specimen": "被试件基准流量"}.get(ctx.view.anchor_kind, "实际流量")
+
+
 def _change_finding(fault: Dict, cause: iso.Cause, change: Change) -> Optional[Dict]:
     moved = {k: v for k, v in change.shifts.items() if k in cause.keys or (cause.kind == hy.LEAK and k == cause.keys[0])}
     if not moved:
@@ -204,7 +214,7 @@ def _unexplained_change(ctx: FlowContext, change: Change, explained: List[str]) 
 def _explain(ctx: FlowContext, result: iso.Isolation, readings: Dict[str, float], change: Optional[Change],
              turbine: List[Dict]) -> Tuple[List[Dict], Dict[str, str]]:
     labels = {c: ctx.label(c) for c in readings}
-    labels[hy.ANCHOR] = "实际流量"
+    labels[hy.ANCHOR] = _anchor_label(ctx)
     expected = {c: ctx.view.get(c).value for c in readings if ctx.view.get(c)}
     fit, alt_p = result.best, ctx.cfg["isolation"].get("alternative_probability", 0.05)
     obs = {o.key: o for o in result.observations}
@@ -218,6 +228,11 @@ def _explain(ctx: FlowContext, result: iso.Isolation, readings: Dict[str, float]
             continue
         col = cause.keys[0]
         s = ctx.signals.by_column(col)
+        if cause.kind == hy.REFERENCE:  # 辅助参照本身偏了：不影响诊断结论，作为“注意”报出
+            findings.append(finding("reference", NOTICE, hy.TITLE[cause.kind],
+                                    hy.detail(cause, fit, labels, readings, expected), "辅助流量参照", "辅助流量参照",
+                                    None, v * 100))
+            continue
         if cause.kind in (hy.METER, hy.PRESSURE_SENSOR):
             target, label, component = col, labels.get(col, col), s.component if s else None
         elif cause.kind == hy.FLOW_CHANGE:
@@ -328,7 +343,7 @@ def diagnose(ctx: FlowContext) -> FlowResult:
             observations = [o for o in obs if not o.key.startswith("涡轮模型:")]
             fit = result.best
             labels = {o.key: ctx.label(o.key) for o in obs}
-            labels[hy.ANCHOR] = "实际流量"
+            labels[hy.ANCHOR] = _anchor_label(ctx)
             loop["isolation"] = {
                 "explanation": hy.describe_fit(fit, labels), "probability": round(fit.probability, 3),
                 "alternatives": [{"text": hy.describe_fit(f, labels), "probability": round(f.probability, 3)}

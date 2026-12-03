@@ -3,8 +3,11 @@
 - 供油段：P9 在供油流量计上游、P1 在被试泵进口，P1 由增压泵闭环控制在设定值。P9 相对模型预期的偏离
   反映供油段（流量计、滤网、管路）的阻力，或 P9 / P1 传感器的偏差。单次测试分不清三者，按偏离方向
   给出可能性的先后；偏差随流量变大更像阻力（堵塞），各流量下相同更像传感器零点漂移（看历史趋势）。
-- 温升：回油温度1-1 相对模型预期（由供油温度1-2、电传转速、P1 给出）的偏离，反映被试泵发热异常或
-  两只温度传感器之一偏差（现在没有同位置的冗余温度传感器，分不清是哪一只）。
+- 温升：回油温度1-1 相对模型预期（由供油温度1-2、电传转速、P1 给出）的偏离，反映被试泵发热异常、
+  两只温度传感器之一偏差，或油温还没有达到热平衡（加热/冷却过程中回油温度滞后）。有同位置的冗余温度传感器
+  （thresholds.temperature_rise.redundant，如回油温度1-2、供油温度1-1）时用它们区分：
+  两对各自一致 → 读数可信：回油偏冷是热平衡问题（注意），偏热是被试泵发热（预警）；
+  某一对不一致 → 是那只传感器偏了。
 """
 from typing import Dict, List, Optional
 
@@ -15,9 +18,9 @@ from pump_test_bench.app.diagnosis.expectation import REFERENCE, ModelView
 from pump_test_bench.app.diagnosis.sensor_checks import SensorStatus
 
 
-def _limits(th: Dict, sigma: float, scaled: bool):
+def _limits(th: Dict, sigma: float, scaled: bool, k=(4.0, 8.0)):
     if scaled and sigma:
-        return max(th["warn"], 4 * sigma), max(th["alarm"], 8 * sigma)
+        return max(th["warn"], k[0] * sigma), max(th["alarm"], k[1] * sigma)
     return th["warn"], th["alarm"]
 
 
@@ -45,7 +48,7 @@ def supply_section(signals: SignalSet, status: Dict[str, SensorStatus], view: Mo
     measured = status[p9].mean
     r = e.residual(measured)
     th = cfg["thresholds"]["supply_drop"]
-    warn, alarm = _limits(th, e.sigma, scaled)
+    warn, alarm = _limits(th, e.sigma, scaled, view.limit_k)
     sev = grade(r, warn, alarm)
     if sev == INFO:
         return []
@@ -62,8 +65,20 @@ def supply_section(signals: SignalSet, status: Dict[str, SensorStatus], view: Mo
                   f"预警 ±{warn:.3f} MPa，异常 ±{alarm:.3f} MPa", hyps)]
 
 
+def _pair(seg, col: str, alt: Optional[str], value: float, tol: float):
+    """(冗余传感器读数, 是否一致)；没有冗余传感器时返回 (None, None)。"""
+    if seg is None or not alt or alt not in seg.columns:
+        return None, None
+    import pandas as pd
+    v = pd.to_numeric(seg[alt], errors="coerce").dropna()
+    if not len(v):
+        return None, None
+    m = float(v.mean())
+    return m, abs(m - value) <= tol
+
+
 def temperature_rise(signals: SignalSet, status: Dict[str, SensorStatus], view: ModelView, cfg: Dict,
-                     scaled: bool) -> List[Dict]:
+                     scaled: bool, seg=None) -> List[Dict]:
     tr, ts = _usable(signals, status, RETURN_TEMPERATURE), _usable(signals, status, SUPPLY_TEMPERATURE)
     e = view.get(tr) if tr else None
     if not e or not ts:
@@ -71,18 +86,40 @@ def temperature_rise(signals: SignalSet, status: Dict[str, SensorStatus], view: 
     measured = status[tr].mean
     r = e.residual(measured)
     th = cfg["thresholds"]["temperature_rise"]
-    warn, alarm = _limits(th, e.sigma, scaled)
+    warn, alarm = _limits(th, e.sigma, scaled, view.limit_k)
     sev = grade(r, warn, alarm)
     if sev == INFO:
         return []
     supply = status[ts].mean
-    if r > 0:
-        hyps = ["被试泵发热增大（容积效率下降、内泄漏增大）", "回油温度1-1 传感器偏高", "供油温度1-2 传感器偏低"]
+    redundant, tol = th.get("redundant") or {}, float(th.get("pair_tolerance", 1.5))
+    r_alt, r_ok = _pair(seg, tr, redundant.get(tr), measured, tol)
+    s_alt, s_ok = _pair(seg, ts, redundant.get(ts), supply, tol)
+    checked = []
+    if r_alt is not None:
+        checked.append(f"{redundant[tr]} {r_alt:.1f} ℃（与 {tr} {'一致' if r_ok else f'相差 {measured - r_alt:+.1f} ℃'}）")
+    if s_alt is not None:
+        checked.append(f"{redundant[ts]} {s_alt:.1f} ℃（与 {ts} {'一致' if s_ok else f'相差 {supply - s_alt:+.1f} ℃'}）")
+    title, category = "温升异常", "temperature_rise"
+    if r_ok is False and s_ok is not False:
+        hyps = [f"{tr} 传感器{'偏高' if measured > r_alt else '偏低'}（与同位置的 {redundant[tr]} 不一致）"]
+    elif s_ok is False and r_ok is not False:
+        hyps = [f"{ts} 传感器{'偏低' if supply < s_alt else '偏高'}（与同位置的 {redundant[ts]} 不一致）"]
+    elif r_ok and s_ok:
+        if r > 0:
+            hyps = ["被试泵发热增大（容积效率下降、内泄漏增大）（两对温度传感器各自一致，读数可信）"]
+        else:
+            hyps = ["油温还没有达到热平衡（加热或冷却过程中，回油温度滞后于供油温度）"]
+            title, sev = "油温未达到热平衡", NOTICE
+    elif r > 0:
+        hyps = ["被试泵发热增大（容积效率下降、内泄漏增大）", f"{tr} 传感器偏高", f"{ts} 传感器偏低"]
     else:
-        hyps = ["回油温度1-1 传感器偏低", "供油温度1-2 传感器偏高"]
-    detail = (f"回油温度1-1 实测 {measured:.1f} ℃，按供油温度1-2（{supply:.1f} ℃）与工况预期 {e.value:.1f} ℃，"
-              f"偏离 {r:+.1f} ℃；温升 {measured - supply:+.1f} ℃（预期 {e.value - supply:+.1f} ℃）。可能："
-              + "；".join(hyps))
+        hyps = [f"{tr} 传感器偏低", f"{ts} 传感器偏高", "油温还没有达到热平衡"]
+    detail = (f"{tr} 实测 {measured:.1f} ℃，按 {ts}（{supply:.1f} ℃）与工况预期 {e.value:.1f} ℃，"
+              f"偏离 {r:+.1f} ℃；温升 {measured - supply:+.1f} ℃（预期 {e.value - supply:+.1f} ℃）。"
+              + (f"冗余传感器：{'；'.join(checked)}。" if checked else "") + "可能：" + "；".join(hyps))
     s = signals.by_column(tr)
-    return [_make(view, "temperature_rise", sev, "温升异常", detail, tr, "温升（回油−供油）", s.component, r,
+    target = tr
+    if s_ok is False and r_ok is not False:
+        target = ts
+    return [_make(view, category, sev, title, detail, target, "温升（回油−供油）", s.component, r,
                   f"预警 ±{warn:.1f} ℃，异常 ±{alarm:.1f} ℃", hyps)]

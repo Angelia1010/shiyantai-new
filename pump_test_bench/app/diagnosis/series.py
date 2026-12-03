@@ -77,7 +77,19 @@ def build(df: pd.DataFrame, t: np.ndarray, segment, signals, status: Dict, view,
     mcfg, table = next(((m, tb) for m, tb in sims or [] if m["id"] == view.model_id), (None, None))
     expected: Dict[str, List[Optional[float]]] = {}
     modes = _modes(mcfg) if mcfg else {}
-    if view.available and mcfg is not None:
+    if view.available and view.predict_frame is not None:   # 两层模型：逐箱按当时的工况计算
+        modes = {c: (e.mode, e.kind) for c, e in view.expected.items()}
+        rows = []
+        for _, idx in groups:
+            try:
+                rows.append(view.predict_frame(df.iloc[idx.to_numpy()]))
+            except Exception:
+                logger.debug("时间箱模型预期计算失败", exc_info=True)
+                rows.append({})
+        for col in modes:
+            if any(r.get(col) is not None for r in rows):
+                expected[col] = [r.get(col) for r in rows]
+    elif view.available and mcfg is not None:
         rows = []
         for _, idx in groups:
             part = df.iloc[idx.to_numpy()]

@@ -13,7 +13,11 @@
 - leak             供回油之间泄漏 λ ≥ 0（回油流量 −λ，P5/P6 −e·λ；供油表相对回油质量流量多 λ）；
 - meters_common    两只流量计同时、同样偏离（油品粘度变化、同批次、同一采集模块）；
 - return_resistance 回油管路阻力增大（P5、P6 同时升高）；
-- pressure_sensor  P5 或 P6 单个传感器偏离。
+- pressure_sensor  P5 或 P6 单个传感器偏离；
+- reference        辅助流量计参照偏离（锚点；只在被试件学习期以辅助流量计为参照时出现，作为“注意”报出）。
+
+锚点的含义随参照而变（Layout.anchor_kind）：legacy = 仿真模型按电传转速估算的流量；specimen = 该被试件的
+健康基准（被试泵出力相对自身的变化）；auxiliary = 辅助流量计读数（学习期，不判断被试泵出力）；none = 没有锚点。
 """
 from dataclasses import dataclass
 from typing import Dict, List, Optional
@@ -23,12 +27,14 @@ from pump_test_bench.app.diagnosis import isolation as iso
 ANCHOR = "实际流量"
 METER, FLOW_CHANGE, LEAK = "meter", "flow_change", "leak"
 METERS_COMMON, RETURN_RESISTANCE, PRESSURE_SENSOR = "meters_common", "return_resistance", "pressure_sensor"
+REFERENCE = "reference"
 
 # 原因 → 发现的类别（causes.py 按类别归因；沿用的类别名与历史报告兼容）
 CATEGORY = {METER: "redundancy", FLOW_CHANGE: "flow_change", LEAK: "balance", METERS_COMMON: "common_mode",
-            RETURN_RESISTANCE: "resistance", PRESSURE_SENSOR: "pressure"}
+            RETURN_RESISTANCE: "resistance", PRESSURE_SENSOR: "pressure", REFERENCE: "reference"}
 TITLE = {METER: "流量计读数偏离", FLOW_CHANGE: "实际流量与模型预期不符", LEAK: "供回油流量不平衡",
-         METERS_COMMON: "两只流量计同时偏离", RETURN_RESISTANCE: "回油管路阻力变化", PRESSURE_SENSOR: "压力传感器偏离"}
+         METERS_COMMON: "两只流量计同时偏离", RETURN_RESISTANCE: "回油管路阻力变化", PRESSURE_SENSOR: "压力传感器偏离",
+         REFERENCE: "辅助流量计参照与诊断信号不一致"}
 
 
 def turbine_key(column: str) -> str:
@@ -42,6 +48,7 @@ class Layout:
     ret: str
     pressures: Dict[str, float]          # 压力列 → 对实际流量的弹性（P5、P6）
     turbine: Dict[str, str]              # 流量计列 → 涡轮模型观测的 key（只含已做二级诊断的表）
+    anchor_kind: str = "legacy"          # 锚点的含义（见模块说明）
 
 
 def catalog(layout: Layout, present: List[str], cause_cost: float, group_cost: float) -> List[iso.Cause]:
@@ -58,14 +65,17 @@ def catalog(layout: Layout, present: List[str], cause_cost: float, group_cost: f
     for col, t in ((S, tS), (R, tR)):
         if col in have:
             out.append(iso.Cause(METER, (col,), (eff({col: 1.0, t: 1.0} if t else {col: 1.0}),), (iso.FREE,), c))
-    if ANCHOR in have:
+    if ANCHOR in have and layout.anchor_kind in ("legacy", "specimen"):
         out.append(iso.Cause(FLOW_CHANGE, (ANCHOR,), ({ANCHOR: 1.0},), (iso.FREE,), c))
+    elif ANCHOR in have and layout.anchor_kind == "auxiliary":
+        out.append(iso.Cause(REFERENCE, (ANCHOR,), ({ANCHOR: 1.0},), (iso.FREE,), c))
     if R in have and (S in have or ANCHOR in have):
         leak = {R: -1.0, **{p: -e for p, e in layout.pressures.items()}}
         if tS:
             leak[tS] = 1.0
         out.append(iso.Cause(LEAK, (R,), (eff(leak),), (iso.NON_NEGATIVE,), c))
-    if S in have and R in have and ANCHOR in have:
+    pressures_seen = [p for p in layout.pressures if p in have]
+    if S in have and R in have and (ANCHOR in have or pressures_seen):
         common = {S: 1.0, R: 1.0, **({tS: 1.0} if tS else {}), **({tR: 1.0} if tR else {})}
         out.append(iso.Cause(METERS_COMMON, (S, R), (eff(common),), (iso.FREE,), c + g))
     pressures = [p for p in layout.pressures if p in have]
@@ -96,6 +106,8 @@ def describe_cause(cause: iso.Cause, fit: iso.Fit, labels: Dict[str, str]) -> st
         return f"{name} {hl} {_pct(v)}"
     if cause.kind == FLOW_CHANGE:  # 锚点偏离为正：模型预期高于实际，即实际流量偏低
         return f"实际流量比模型预期{'低' if v > 0 else '高'} {_pct(v)}（被试泵出力或电传转速信号）"
+    if cause.kind == REFERENCE:
+        return f"辅助流量计参照{hl} {_pct(v)}"
     if cause.kind == LEAK:
         return f"供回油之间泄漏 {_pct(v)}"
     if cause.kind == METERS_COMMON:
@@ -126,7 +138,7 @@ def detail(cause: iso.Cause, fit: iso.Fit, labels: Dict[str, str], readings: Dic
                 + vs(col))
     if cause.kind == FLOW_CHANGE:
         parts = [vs(c) for c in readings if c in expected]
-        return (f"两只流量计和 P5、P6 一致地{'低' if v > 0 else '高'}于模型按电传转速、油温给出的预期，"
+        return (f"两只流量计和 P5、P6 一致地{'低' if v > 0 else '高'}于健康基准按电传转速、油温给出的预期，"
                 f"实际流量比预期{'少' if v > 0 else '多'}约 {_pct(v)}。" + "；".join(p for p in parts if p))
     if cause.kind == LEAK:
         return (f"供油流量与模型预期一致，回油流量以及随回油流量变化的 P5、P6 一起偏低，"
@@ -137,6 +149,9 @@ def detail(cause: iso.Cause, fit: iso.Fit, labels: Dict[str, str], readings: Dic
     if cause.kind == RETURN_RESISTANCE:
         return (f"两只流量计正常，P5、P6 同时高于预期约 {_pct(v)}：流量没变而压力升高，回油管路（流量计、阀、滤网）阻力增大。"
                 + "；".join(p for p in (vs(c) for c in cause.keys) if p))
+    if cause.kind == REFERENCE:
+        return (f"两只诊断流量计与 P5、P6 彼此一致，但与辅助流量计（不参与诊断的其他流量计）推算的流量相差约 {_pct(v)}，"
+                "可能是辅助流量计本身有偏差；诊断结论以两只诊断流量计和压力为准")
     return f"{name} 偏离预期 {_pct(v)}，而与它相邻的压力和两只流量计都正常，更可能是该传感器本身偏了。" + vs(col)
 
 

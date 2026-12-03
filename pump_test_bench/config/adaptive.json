@@ -1,0 +1,249 @@
+{
+  "_说明": "两层模型与被试件自主学习（pump_test_bench/app/adaptive/）。台架模型：按实际流量、油温、P1 给出 P5、P6、P9−P1 与各流量计的固有偏差，与被试件无关，所有被试件的健康数据一起训练；被试件模型：按电传转速、油温、P1 给出该被试件的每转流量（容积效率）与温升，每个被试件一份，学习期结束后冻结，之后只和它自己的基准比较。修改后下次诊断即生效。",
+  "flow_columns": [
+    "供油流量1-1",
+    "供油流量1-2",
+    "回油流量1-1",
+    "回油流量1-2",
+    "齿轮流量计"
+  ],
+  "_flow_columns": "参与“实际流量参照”的全部流量计列（含不参与诊断的辅助流量计）。读数无效（无读数、低于 active_flow）的列自动排除",
+  "channels": {
+    "_说明": "诊断信号的候选通道：主通道没有读数（全程为 0 或恒定不变）而候选通道有读数时，自动改用候选通道，并在报告中注明。被试件档案中可以固定某个通道",
+    "supply_flow": [
+      "供油流量1-2",
+      "供油流量1-1"
+    ],
+    "return_flow": [
+      "回油流量1-2",
+      "回油流量1-1"
+    ]
+  },
+  "inputs": {
+    "speed": "电传实际转速",
+    "temperature": "供油温度1-2",
+    "temperature_fallback": [
+      "供油温度1-1"
+    ],
+    "inlet_pressure": "P1进口压力",
+    "return_temperature": "回油温度1-1"
+  },
+  "bench": {
+    "_说明": "台架模型的输出。form：log（对数，相对误差）/ ratio（读数 ÷ 实际流量 − 1）/ difference（减去 minus 列，绝对误差）；candidates：候选结构（按交叉验证误差自动选择，误差相近时取最简单的）。变量：q = ln(实际流量)，t = 油温，p = P1",
+    "outputs": [
+      {
+        "column": "P5低压压力",
+        "form": "log",
+        "kind": "pressure",
+        "candidates": [
+          [
+            "q"
+          ],
+          [
+            "q",
+            "t"
+          ],
+          [
+            "q",
+            "q2",
+            "t"
+          ],
+          [
+            "q",
+            "q2",
+            "t",
+            "qt"
+          ],
+          [
+            "q",
+            "q2",
+            "t",
+            "qt",
+            "p"
+          ]
+        ]
+      },
+      {
+        "column": "P6定压压力",
+        "form": "log",
+        "kind": "pressure",
+        "candidates": [
+          [
+            "q"
+          ],
+          [
+            "q",
+            "t"
+          ],
+          [
+            "q",
+            "q2",
+            "t"
+          ],
+          [
+            "q",
+            "q2",
+            "t",
+            "qt"
+          ],
+          [
+            "q",
+            "q2",
+            "t",
+            "qt",
+            "p"
+          ]
+        ]
+      },
+      {
+        "column": "P9控制腔压力",
+        "form": "difference",
+        "minus": "P1进口压力",
+        "kind": "pressure",
+        "candidates": [
+          [
+            "q"
+          ],
+          [
+            "q",
+            "t"
+          ],
+          [
+            "q",
+            "q2",
+            "t"
+          ],
+          [
+            "q",
+            "q2",
+            "t",
+            "qt"
+          ]
+        ]
+      }
+    ],
+    "meter_candidates": [
+      [],
+      [
+        "q"
+      ],
+      [
+        "q",
+        "t"
+      ],
+      [
+        "q",
+        "q2",
+        "t"
+      ]
+    ],
+    "min_samples": 12,
+    "candidate_after_samples": 10,
+    "candidate_range_extension": 0.05
+  },
+  "specimen": {
+    "_说明": "被试件模型。flow：ln(实际流量 ÷ 电传转速)，即每转流量（与容积效率成正比）；temperature_rise：回油温度 − 供油温度。变量：n = 电传转速，t = 油温，p = P1",
+    "flow_candidates": [
+      [
+        "n"
+      ],
+      [
+        "n",
+        "n2"
+      ],
+      [
+        "n",
+        "n2",
+        "t"
+      ],
+      [
+        "n",
+        "n2",
+        "t",
+        "nt"
+      ],
+      [
+        "n",
+        "n2",
+        "n3",
+        "t",
+        "nt"
+      ],
+      [
+        "n",
+        "n2",
+        "n3",
+        "t",
+        "nt",
+        "p"
+      ]
+    ],
+    "rise_candidates": [
+      [],
+      [
+        "n"
+      ],
+      [
+        "n",
+        "t"
+      ],
+      [
+        "n",
+        "n2",
+        "t"
+      ]
+    ],
+    "offset_shrink": 3,
+    "_offset_shrink": "台架输出在该被试件上的安装偏差 = 中位残差 × n/(n + offset_shrink)，样本少时向 0 收缩"
+  },
+  "quality": {
+    "_说明": "样本进入训练的门槛（每个稳定段一条样本）",
+    "min_duration_s": 15,
+    "max_temperature_drift": 3.0,
+    "max_speed_cv": 0.01,
+    "max_setpoint_error": 0.02,
+    "min_flow": 20
+  },
+  "coverage": {
+    "_说明": "被试件模型自动建立的条件：合格样本数、不同转速档数、转速范围（最高/最低）、油温跨度（℃）",
+    "min_samples": 12,
+    "min_speed_levels": 4,
+    "min_speed_ratio": 2.0,
+    "min_temperature_span": 8.0,
+    "speed_bin": 250,
+    "temperature_bin": 5,
+    "cell_cap": 3
+  },
+  "acceptance": {
+    "_说明": "被试件模型启用的条件：每转流量的交叉验证误差（相对）不超过 max_flow_error；温升模型误差超过 max_rise_error（℃）时不启用温升检查",
+    "max_flow_error": 0.03,
+    "max_rise_error": 4.0
+  },
+  "identification": {
+    "_说明": "按流量特性核对被试件：实测每转流量与所选被试件基准相差超过 mismatch 时提示可能选错被试件；只有数据、没有目录和型号时，按最接近的被试件推断（相差不超过 infer_tolerance）",
+    "mismatch": 0.12,
+    "infer_tolerance": 0.15,
+    "condition_patterns": [
+      "摄氏度",
+      "℃",
+      "^\\d+(\\.\\d+)?-\\d+(\\.\\d+)?$",
+      "^\\d{8}",
+      "^T\\d+$",
+      "^实时$",
+      "^数据$"
+    ]
+  },
+  "sigma_floor": {
+    "flow": 0.0025,
+    "pressure": 0.006,
+    "anchor": 0.006,
+    "difference": 0.002,
+    "rise": 0.5
+  },
+  "extrapolation_inflation": 2.0,
+  "limit_sigma": {
+    "warn": 4.0,
+    "alarm": 7.0
+  },
+  "_limit_sigma": "阈值 = max(bench.json 中的工程阈值, k × 正常离散)。两层模型的离散是交叉验证（样本外）误差，比原来的样本内离散更真实，异常倍数取 7（原来为 8）"
+}

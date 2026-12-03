@@ -93,7 +93,7 @@ def _model_report(view: ModelView, status: Dict, cfg: Dict, loop: Dict) -> List[
         r = e.residual(st.mean)
         warn, alarm = _fault_limits(cfg, col, e.kind, e.mode)
         if e.sigma:
-            warn, alarm = max(warn, 4 * e.sigma), max(alarm, 8 * e.sigma)
+            warn, alarm = max(warn, view.limit_k[0] * e.sigma), max(alarm, view.limit_k[1] * e.sigma)
         base["rows"].append({"column": col, "output": e.output, "kind": e.kind, "unit": e.unit, "mode": e.mode,
                              "measured": st.mean, "expected": e.value, "residual": r, "warn": warn, "alarm": alarm,
                              "severity": grade(r, warn, alarm), "component": e.component, "excluded": False})
@@ -167,9 +167,10 @@ def _condition(status: Dict, signals: SignalSet, flow: Optional[float]) -> Dict:
 
 def analyze(df: pd.DataFrame, cfg: Dict, baseline: Optional[Dict] = None,
             fuel_density_20: Optional[float] = None, sims: Optional[List] = None,
-            profile: Optional[Dict] = None) -> Dict:
+            profile: Optional[Dict] = None, layered=None) -> Dict:
     """fuel_density_20：当前燃油 20 ℃ 密度（kg/m³，涡轮流量计二级诊断用）。
-    sims：[(模型配置, 仿真基准表), ...]；profile：诊断方案 {模型 id: {mode}}。"""
+    sims：[(模型配置, 仿真基准表), ...]；profile：诊断方案 {模型 id: {mode}}。
+    layered：两层模型（adaptive.view.Layered）；给出时用它的预期值，否则用单一仿真模型（bench.json 的 model）。"""
     all_signals = SignalSet.from_config(cfg)
     signals = all_signals.present(df.columns)
     if not any(signals.get(k) for k in (SUPPLY_FLOW, RETURN_FLOW)):
@@ -189,8 +190,13 @@ def analyze(df: pd.DataFrame, cfg: Dict, baseline: Optional[Dict] = None,
     temperature = status[temp_col].mean if temp_col and status[temp_col].usable else None
     density_fn = _density_fn(cfg, baseline, fuel_density_20)
     unusable = {c for c, st in status.items() if not st.usable}
-    view = model_view(seg, cfg, sims, profile, density_fn, unusable, signals.column(SUPPLY_FLOW)) if active \
-        else ModelView(False)
+    if not active:
+        view = ModelView(False)
+    elif layered is not None:
+        from pump_test_bench.app.adaptive.view import model_view as layered_view
+        view = layered_view(seg, cfg, signals, unusable, profile, layered)
+    else:
+        view = model_view(seg, cfg, sims, profile, density_fn, unusable, signals.column(SUPPLY_FLOW))
 
     loop = {"name": "主油路", "active": False, "meters": [], "balance": None, "mass": None, "consensus": None}
     flow = None
@@ -201,8 +207,9 @@ def analyze(df: pd.DataFrame, cfg: Dict, baseline: Optional[Dict] = None,
         loop = flow.loop
         findings += flow.findings
         findings += section_checks.supply_section(signals, status, view, cfg, True)
-        findings += section_checks.temperature_rise(signals, status, view, cfg, True)
+        findings += section_checks.temperature_rise(signals, status, view, cfg, True, seg)
     findings += _model_notices(view, active)
+    findings += view.notices
     findings += _segment_notice(segment, active)
     models = _model_report(view, status, cfg, loop) if active else []
     try:
@@ -217,7 +224,7 @@ def analyze(df: pd.DataFrame, cfg: Dict, baseline: Optional[Dict] = None,
             "models": models, "curves": curves,
             "signals": [st.as_dict() for st in status.values()], "view": view, "status": status,
             "observations": flow.observations if flow else [], "change": flow.change if flow else None,
-            "ignored": []}
+            "ignored": [], "layer": view.layer or None}
 
 
 # --------------------------------------------------------------------------- 诊断
@@ -300,7 +307,9 @@ def build_report_body(analysis: Dict, baseline: Optional[Dict] = None) -> Dict:
         summary = "无法判定：可用的信号不足"
     else:
         fault_name, location = "未发现异常", "、".join(lp["name"] for lp in active)
-        analysis_text = "各信号自检正常，两只流量计、P5、P6、P9、回油温度都与模型预期一致。"
+        analysis_text = "各信号自检正常，两只流量计、P5、P6、P9" + ("、回油温度" if any(
+            m.get("available") and any(r["kind"] == "temperature" for r in m["rows"]) for m in analysis.get("models") or [])
+            else "") + "都与模型预期一致。"
         advice = ["无需处理。"]
         summary = "正常：各信号与模型预期一致"
 
@@ -327,6 +336,7 @@ def build_report_body(analysis: Dict, baseline: Optional[Dict] = None) -> Dict:
         "models": [_model_summary(m) for m in analysis.get("models") or []],
         "signals": analysis.get("signals", []),
         "curves": analysis.get("curves"),
+        "specimen": analysis.get("layer"),
     }
 
 
@@ -366,15 +376,31 @@ def load_sims() -> List:
 
 
 def diagnose_frame(df: pd.DataFrame, density: Optional[float] = None, baseline: Optional[Dict] = None,
-                   cfg: Optional[Dict] = None, sims="auto", profile: Optional[Dict] = None) -> Dict:
-    """sims："auto" 用所有有基准表的模型，None 不做模型对比；profile：诊断方案，不传用保存的方案。"""
+                   cfg: Optional[Dict] = None, sims="auto", profile: Optional[Dict] = None,
+                   specimen: Optional[str] = None, task_path: Optional[str] = None, file_name: Optional[str] = None,
+                   mode: Optional[str] = None, adaptive: bool = True) -> Dict:
+    """sims："auto" 用所有有基准表的模型，None 不做模型对比；profile：诊断方案，不传用保存的方案。
+    specimen / task_path / file_name / mode：确定被试件（见 adaptive/identify.py）；
+    adaptive=False 或还没有台架模型时用原来的单一仿真模型。"""
     from pump_test_bench.app.diagnosis.settings import profile as current_profile
     cfg = cfg or load_config()
     if sims == "auto":
         sims = load_sims()
-    if sims and profile is None:
+    if profile is None and (sims or adaptive):
         profile = current_profile()
-    analysis = analyze(df, cfg, baseline, density, sims, profile)
+    layered = None
+    if adaptive and sims is not None:
+        from pump_test_bench.app.adaptive.learning import context
+        try:
+            ctx = context(cfg, df, specimen, task_path, file_name, mode)
+        except ValueError:
+            raise
+        except Exception:
+            logger.warning("两层模型加载失败，本次用单一仿真模型", exc_info=True)
+            ctx = None
+        if ctx is not None:
+            layered, cfg = ctx
+    analysis = analyze(df, cfg, baseline, density, sims, profile, layered)
     # 扩展插件（diagnosis/plugins.py）：分析器的发现参与结论；推理器（如大模型智能体）在结论后给出独立意见
     from pump_test_bench.app.diagnosis import plugins
     seg = analysis["segment"]
@@ -389,9 +415,11 @@ def diagnose_frame(df: pd.DataFrame, density: Optional[float] = None, baseline: 
     return body
 
 
-def diagnose_file(path: Path, density: Optional[float] = None, models: Optional[Dict] = None) -> Dict:
+def diagnose_file(path: Path, density: Optional[float] = None, models: Optional[Dict] = None,
+                  specimen: Optional[str] = None) -> Dict:
     """models：本次诊断临时调整的诊断方案（只覆盖给出的模型）。"""
     from pump_test_bench.app.diagnosis.baseline import load_baseline  # 避免循环导入
     from pump_test_bench.app.diagnosis.settings import profile as current_profile
     _, df = read_table(path)
-    return diagnose_frame(df, density, load_baseline(), profile=current_profile(models))
+    return diagnose_frame(df, density, load_baseline(), profile=current_profile(models), specimen=specimen,
+                          task_path=str(path.parent), file_name=path.name)
