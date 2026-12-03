@@ -76,7 +76,7 @@
           </el-col>
         </el-row>
         <el-row :gutter="20">
-          <el-col :span="16">
+          <el-col :span="24">
             <el-form-item label="被试件">
               <el-select v-model="localConfig.specimenId" clearable filterable placeholder="自动识别（按数据目录；实时模式按在台被试件）" style="width: 100%">
                 <el-option v-for="s in specimens" :key="s.id" :label="s.name" :value="s.id">
@@ -85,12 +85,6 @@
                 </el-option>
               </el-select>
             </el-form-item>
-          </el-col>
-          <el-col :span="8">
-            <div class="specimen-tip">
-              被试件学习中时只按标准实验台数据拟合模型诊断；
-              <el-button type="text" style="padding: 0" @click="$router.push('/specimens')">被试件与模型</el-button>
-            </div>
           </el-col>
         </el-row>
         <div class="form-tip">
@@ -225,11 +219,6 @@ export default {
   color: #8492a6;
   font-size: 12px;
   margin-left: 12px;
-}
-.specimen-tip {
-  font-size: 12px;
-  color: #909399;
-  line-height: 36px;
 }
 .sim-info {
   font-size: 13px;

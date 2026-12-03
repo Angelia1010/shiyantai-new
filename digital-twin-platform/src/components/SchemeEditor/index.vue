@@ -46,7 +46,7 @@
             <el-select v-model="local.specimen.model" size="mini" class="wide" :disabled="disabled || single" @change="emit">
               <el-option v-for="o in options.specimen" :key="o.value" :label="optLabel(o)" :value="o.value" />
             </el-select>
-            <div v-if="single" class="hint">标准实验台数据拟合模型选了单一模型，被试泵也由它判断</div>
+            <div v-if="single" class="hint">由所选单一模型判断</div>
           </td>
           <td class="m">
             <el-select v-model="local.specimen.mode" size="mini" :disabled="disabled || single" @change="emit">
@@ -80,10 +80,6 @@
         </tr>
       </tbody>
     </table>
-    <p class="foot">
-      “自动”按顺序用第一个可用的模型；明确指定的模型本次不可用时（服务没开、被试件还在学习）不会换用别的，该项不判断并在报告中写明原因。
-      “仅作参考”的结果只显示，不影响诊断结论。
-    </p>
   </div>
 </template>
 
@@ -156,5 +152,4 @@ export default {
   .hint { color: #8a96a6; font-size: 12px; margin-top: 2px; line-height: 1.4; }
   tr.inactive td { background: #fafbfc; }
 }
-.foot { color: #8a96a6; font-size: 12px; line-height: 1.6; margin: 8px 0 0; }
 </style>

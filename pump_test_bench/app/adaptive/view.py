@@ -337,12 +337,11 @@ def _notices(L: Layered, ex: Expectation) -> List[Dict]:
             prog = L.learning or {}
             text = (f"被试件“{name}”还在学习中（已有合格健康样本 {prog.get('samples', 0)} 条"
                     + (f"，还缺：{'；'.join(prog.get('missing') or [])}" if prog.get("missing") else "") + "）。"
-                    "本次只按标准实验台数据拟合模型诊断流量计、压力测点、管路与泄漏；被试泵出力与温升在该被试件的基准建立后才判断")
+                    "本次不判断被试泵出力与温升")
             out.append(finding("specimen", NOTICE, "被试件学习中", text, "specimen", "被试件", None))
         elif not L.specimen and L.ref is None and not L.ref_note:
             out.append(finding("specimen", NOTICE, "未指定被试件",
-                               "没有指定被试件，也无法按目录识别：只按标准实验台数据拟合模型诊断流量计、压力测点、管路与泄漏，"
-                               "不判断被试泵出力与温升。可在“诊断模型”页建立被试件档案", "specimen", "被试件", None))
+                               "没有指定被试件，也无法按目录识别，本次不判断被试泵出力与温升", "specimen", "被试件", None))
         elif L.ref_note:
             out.append(finding("specimen", NOTICE, "未判断被试泵", L.ref_note, "specimen", "被试件", None))
     else:

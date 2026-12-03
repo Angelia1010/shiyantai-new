@@ -3,11 +3,6 @@
     <header class="sim-head">
       <div>
         <h2>仿真与辅助模型</h2>
-        <p class="lead">
-          AMESim、数据拟合的系统模型、涡轮流量计仿真模型等。诊断时用哪个模型、怎样参与结论，在
-          <el-button type="text" class="inline-link" @click="$router.push('/autoDiagnosis')">自动诊断 → 诊断方案</el-button>
-          中选择：这里的模型可以选作单一模型、被试泵参照或对比模型。
-        </p>
       </div>
       <div class="head-actions">
         <el-button size="small" type="primary" icon="el-icon-plus" @click="openEditor(null)">新建模型</el-button>
@@ -65,7 +60,7 @@
           <div class="fact usage">
             <dt>
               在诊断方案中
-              <el-tooltip content="在“诊断模型 → 诊断方案”中修改" placement="top"><i class="el-icon-question" /></el-tooltip>
+              <el-tooltip content="在“自动诊断 → 诊断方案”中修改" placement="top"><i class="el-icon-question" /></el-tooltip>
             </dt>
             <dd>
               <template v-if="usageOf(current).length">
@@ -755,17 +750,6 @@ $off: #8a96a6;
   background: $paper;
 }
 
-.lead {
-  margin: 6px 0 0;
-  color: $mist;
-  font-size: 13px;
-  max-width: 720px;
-  line-height: 1.6;
-}
-.inline-link {
-  padding: 0;
-  font-size: 13px;
-}
 .usage-tag {
   margin: 0 6px 4px 0;
 }

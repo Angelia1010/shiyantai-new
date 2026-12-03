@@ -66,8 +66,7 @@
             <div slot="title">候选版本 v{{ benchCandidate.version }}（{{ TRIGGER_TEXT[benchCandidate.trigger] || '' }}，{{ time(benchCandidate.created_at) }}）</div>
             <div class="cand-body">
               <p>样本 {{ benchCandidate.summary.samples }} 条，流量范围
-                {{ range(benchCandidate.summary.ranges.flow, 0) }} L/h（当前 {{ range(bench.summary.ranges.flow, 0) }} L/h）。
-                标准实验台数据拟合模型是所有诊断的参照，确认后才替换。</p>
+                {{ range(benchCandidate.summary.ranges.flow, 0) }} L/h（当前 {{ range(bench.summary.ranges.flow, 0) }} L/h）。</p>
               <table v-if="benchCandidate.summary.comparison" class="mini">
                 <thead><tr><th>输出</th><th>当前误差</th><th>候选误差</th><th>预测最大差别</th></tr></thead>
                 <tbody>
@@ -108,7 +107,7 @@
           </el-table>
 
           <h4 class="sub">流量计固有偏差
-            <el-tooltip content="两只诊断流量计相对两者均值的偏差。“各次安装”之间变化明显（如超过 0.5%）说明在两次测试之间有一只表漂移了，可在诊断趋势中继续观察" placement="top"><i class="el-icon-question" /></el-tooltip>
+            <el-tooltip content="两只诊断流量计相对两者均值的偏差" placement="top"><i class="el-icon-question" /></el-tooltip>
           </h4>
           <el-table :data="bench.summary.meters" size="small" class="tbl">
             <el-table-column prop="column" label="流量计" width="140" />
@@ -171,8 +170,7 @@
         <!-- 学习进度 -->
         <div v-if="detail.state === 'learning'" class="learning">
           <div class="learning-head">
-            <b>学习中</b>：工况覆盖达标后自动建立该被试件的数据基准并启用。期间照常按标准实验台数据拟合模型诊断流量计、压力测点、管路与泄漏；
-            被试泵出力与温升在数据基准建立后判断（指定了仿真模型时，用标定后的仿真模型判断）。
+            <b>学习中</b>：工况覆盖达标后自动建立数据基准
           </div>
           <ul v-if="detail.coverage && detail.coverage.missing.length" class="missing">
             <li v-for="m in detail.coverage.missing" :key="m"><i class="el-icon-circle-close" /> 还缺：{{ m }}</li>
@@ -222,13 +220,12 @@
         </el-row>
 
         <h4 class="sub">仿真模型（被试泵参照）
-          <el-tooltip content="诊断方案中被试泵判断为“自动”时：该被试件还没有数据基准，就用这里指定的仿真模型（如 AMESim），按该被试件的健康样本标定后使用" placement="top"><i class="el-icon-question" /></el-tooltip>
+          <el-tooltip content="该被试件还没有数据基准时，用此模型判断被试泵出力（按健康样本标定）" placement="top"><i class="el-icon-question" /></el-tooltip>
         </h4>
         <div class="channels">
           <el-select v-model="simModel" size="mini" clearable placeholder="不指定" style="width: 280px" @change="saveSimModel">
             <el-option v-for="m in simModels" :key="m.id" :label="m.name + (m.available ? '' : '（还没有结果）')" :value="m.id" />
           </el-select>
-          <span class="muted">学习完成前，新被试件也能判断被试泵出力</span>
         </div>
 
         <h4 class="sub">样本（{{ detail.sample_rows.length }} 条，可参与训练 {{ detail.trainable }} 条）</h4>
