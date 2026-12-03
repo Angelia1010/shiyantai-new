@@ -24,10 +24,10 @@
     </div>
 
     <div v-loading="loading" class="sp-body">
-      <nav class="rail" aria-label="试验台模型与被试件">
+      <nav class="rail" aria-label="标准实验台数据拟合模型与被试件">
         <div class="rail-title">模型</div>
         <button type="button" :class="['rail-item', bench ? 'ok' : 'pending', { active: selected === 'bench' }]" @click="select('bench')">
-          <span class="rail-name">试验台模型</span>
+          <span class="rail-name">标准实验台数据拟合模型</span>
           <span class="rail-method">实际流量、油温、P1 → P5、P6、P9、流量计偏差</span>
           <span class="rail-meta">
             <i class="dot" />{{ bench ? `v${bench.version} · ${bench.summary.samples} 条样本` : '未建立' }}
@@ -50,24 +50,24 @@
         <div v-if="!loading && !specimens.length" class="rail-empty">还没有被试件。诊断时会按数据目录自动建档，也可以手动新建。</div>
       </nav>
 
-      <!-- 试验台模型 -->
+      <!-- 标准实验台数据拟合模型 -->
       <section v-if="selected === 'bench'" class="sheet">
         <div class="sheet-head">
           <div class="title-block">
-            <h3>试验台模型</h3>
+            <h3>标准实验台数据拟合模型</h3>
           </div>
           <div class="sheet-actions">
             <el-button size="small" icon="el-icon-cpu" :loading="busy" @click="onBuildBench">用全部健康样本重建</el-button>
           </div>
         </div>
-        <div v-if="!bench" class="empty">还没有试验台模型。导入正常数据（合格健康样本达到 12 条）后自动建立。</div>
+        <div v-if="!bench" class="empty">还没有标准实验台数据拟合模型。导入正常数据（合格健康样本达到 12 条）后自动建立。</div>
         <template v-else>
           <el-alert v-if="benchCandidate" type="warning" :closable="false" class="candidate">
             <div slot="title">候选版本 v{{ benchCandidate.version }}（{{ TRIGGER_TEXT[benchCandidate.trigger] || '' }}，{{ time(benchCandidate.created_at) }}）</div>
             <div class="cand-body">
               <p>样本 {{ benchCandidate.summary.samples }} 条，流量范围
                 {{ range(benchCandidate.summary.ranges.flow, 0) }} L/h（当前 {{ range(bench.summary.ranges.flow, 0) }} L/h）。
-                试验台模型是所有诊断的参照，确认后才替换。</p>
+                标准实验台数据拟合模型是所有诊断的参照，确认后才替换。</p>
               <table v-if="benchCandidate.summary.comparison" class="mini">
                 <thead><tr><th>输出</th><th>当前误差</th><th>候选误差</th><th>预测最大差别</th></tr></thead>
                 <tbody>
@@ -171,7 +171,7 @@
         <!-- 学习进度 -->
         <div v-if="detail.state === 'learning'" class="learning">
           <div class="learning-head">
-            <b>学习中</b>：工况覆盖达标后自动建立该被试件的数据基准并启用。期间照常按试验台模型诊断流量计、压力测点、管路与泄漏；
+            <b>学习中</b>：工况覆盖达标后自动建立该被试件的数据基准并启用。期间照常按标准实验台数据拟合模型诊断流量计、压力测点、管路与泄漏；
             被试泵出力与温升在数据基准建立后判断（指定了仿真模型时，用标定后的仿真模型判断）。
           </div>
           <ul v-if="detail.coverage && detail.coverage.missing.length" class="missing">
@@ -495,7 +495,7 @@ export default {
       this.busy = true
       try {
         const r = await buildBenchModel()
-        this.$message.success(`已建立试验台模型 v${r.model.version}（${r.model.status === 'active' ? '已启用' : '待确认'}）`)
+        this.$message.success(`已建立标准实验台数据拟合模型 v${r.model.version}（${r.model.status === 'active' ? '已启用' : '待确认'}）`)
         await this.load()
       } finally {
         this.busy = false

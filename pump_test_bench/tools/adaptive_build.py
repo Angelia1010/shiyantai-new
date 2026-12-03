@@ -1,4 +1,4 @@
-"""导入已有的正常数据、建立两层模型（台架模型 + 各被试件模型）。
+"""导入已有的正常数据、建立两层模型（标准实验台数据拟合模型 + 各被试件模型）。
 
 用法：
     # 把目录作为某个被试件的正常数据导入当前数据库（服务的 DB_PATH），并自动建模
@@ -10,7 +10,7 @@
 
 --specimen 名称=目录：名称同时登记为该被试件对应的数据目录名（以后这个目录里的数据自动识别为该被试件）。
 --trusted：确认这些都是正常数据，直接作为健康样本；不加时逐个诊断，诊断正常的才作为健康样本
-（需要已有台架模型）。
+（需要已有标准实验台数据拟合模型）。
 """
 import argparse
 import hashlib
@@ -31,8 +31,8 @@ def _specimen_id(name: str) -> str:
 
 
 def run(pairs, trusted: bool, activate: bool = False) -> None:
-    """先导入全部被试件的数据，再建台架模型（用全部被试件），最后建各被试件模型。
-    activate：台架模型已存在时新版本直接启用（生成默认状态时）；否则作为候选版本等确认。"""
+    """先导入全部被试件的数据，再建标准实验台数据拟合模型（用全部被试件），最后建各被试件模型。
+    activate：标准实验台数据拟合模型已存在时新版本直接启用（生成默认状态时）；否则作为候选版本等确认。"""
     from pump_test_bench.app.adaptive import learning, store
     from pump_test_bench.app.diagnosis.engine import diagnose_frame
     store.init_db()
@@ -51,22 +51,22 @@ def run(pairs, trusted: bool, activate: bool = False) -> None:
             print("  *", e)
     row, notes = learning.build_bench_model("import")
     if row is None:
-        print("台架模型未建立：", "；".join(notes))
+        print("标准实验台数据拟合模型未建立：", "；".join(notes))
     elif row["status"] == "candidate":
         if activate:
             store.activate_model(row["id"])
-            print(f"台架模型 v{row['version']} 已启用")
+            print(f"标准实验台数据拟合模型 v{row['version']} 已启用")
         else:
-            print(f"台架模型候选版本 v{row['version']} 已建立，请在“被试件管理”中对比后确认")
+            print(f"标准实验台数据拟合模型候选版本 v{row['version']} 已建立，请在“诊断模型”中对比后确认")
     else:
-        print(f"台架模型 v{row['version']} 已建立并启用")
-    # 台架模型建好以后，学习中的被试件再检查一次（台架模型是被试件模型的前提）
+        print(f"标准实验台数据拟合模型 v{row['version']} 已建立并启用")
+    # 标准实验台数据拟合模型建好以后，学习中的被试件再检查一次（标准实验台数据拟合模型是被试件模型的前提）
     for sp in store.list_specimens():
         for e in learning.maybe_build_specimen(sp["id"]):
             print("  *", e)
     bench = store.active_model("bench")
     if bench:
-        print(f"台架模型 v{bench['version']}：样本 {bench['model']['samples']} 条，被试件 {bench['model']['specimens']}")
+        print(f"标准实验台数据拟合模型 v{bench['version']}：样本 {bench['model']['samples']} 条，被试件 {bench['model']['specimens']}")
         for o in bench["summary"]["outputs"]:
             unit = "%" if o["relative"] else " MPa"
             k = 100 if o["relative"] else 1

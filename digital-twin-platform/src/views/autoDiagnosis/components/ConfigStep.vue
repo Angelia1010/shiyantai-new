@@ -88,7 +88,7 @@
           </el-col>
           <el-col :span="8">
             <div class="specimen-tip">
-              被试件学习中时只按试验台模型诊断；
+              被试件学习中时只按标准实验台数据拟合模型诊断；
               <el-button type="text" style="padding: 0" @click="$router.push('/specimens')">被试件与模型</el-button>
             </div>
           </el-col>

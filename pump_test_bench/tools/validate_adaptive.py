@@ -1,11 +1,11 @@
 """验证“换被试件”的完整流程：已知被试件 A 的台架与模型，新被试件 B 的数据逐个到来。
 
 步骤（在临时数据库中进行，不影响正式数据）：
-1. 用被试件 A 的正常数据建立台架模型与 A 的模型（只用 A：模拟“B 到来之前”的状态）；
+1. 用被试件 A 的正常数据建立标准实验台数据拟合模型与 A 的模型（只用 A：模拟“B 到来之前”的状态）；
 2. 把 B 的数据按采集时间逐个走一遍服务里同样的流程（识别被试件 → 诊断 → 样本入库 → 自动建模）：
    统计学习期的误报、何时自动建立 B 的模型；
 3. B 的模型启用后，在 B 的数据上注入典型故障，统计检出与定位；同时统计无故障时的误报；
-   过程中台架模型的候选版本（加入了 B 的数据、流量范围更大）按操作人员确认处理。
+   过程中标准实验台数据拟合模型的候选版本（加入了 B 的数据、流量范围更大）按操作人员确认处理。
 
 用法：
     python -m pump_test_bench.tools.validate_adaptive --a 标准台性能录取数据 --b 试验数据保存
@@ -108,7 +108,7 @@ def main(argv=None) -> int:
     learning.build_bench_model("import")
     learning.maybe_build_specimen(sp_a["id"])
     bench = store.active_model("bench")
-    print(f"1) 只用 {a_dir.name} 建立：台架模型 v{bench['version']}（{bench['model']['samples']} 条样本，"
+    print(f"1) 只用 {a_dir.name} 建立：标准实验台数据拟合模型 v{bench['version']}（{bench['model']['samples']} 条样本，"
           f"流量 {bench['model']['ranges']['flow'][0]:.0f}–{bench['model']['ranges']['flow'][1]:.0f} L/h），"
           f"{a_dir.name} 状态 {store.get_specimen('sp_a')['state']}")
 
@@ -135,10 +135,10 @@ def main(argv=None) -> int:
                 learning_findings[c] += 1
         for e in (body.get("learning") or {}).get("events", []):
             print(f"   第 {i} 个文件（{path.name}）后：{e}")
-            if "台架模型候选版本" in e:   # 模拟操作人员在页面上确认台架模型的新版本
+            if "标准实验台数据拟合模型候选版本" in e:   # 模拟操作人员在页面上确认标准实验台数据拟合模型的新版本
                 cand = next(m for m in store.list_models("bench") if m["status"] == "candidate")
                 store.activate_model(cand["id"])
-                print(f"      （操作人员确认，台架模型 v{cand['version']} 启用）")
+                print(f"      （操作人员确认，标准实验台数据拟合模型 v{cand['version']} 启用）")
             if "已自动建立并启用" in e and ready_at is None:
                 ready_at = i
     print(f"   学习期诊断结论：{dict(learning_results)}；预警/异常原因：{dict(learning_findings) or '无'}")
@@ -181,7 +181,7 @@ def main(argv=None) -> int:
             print(f"   {name}：不适用（该被试件的数据中只有一只诊断流量计有读数）")
 
     bench = store.active_model("bench")
-    evaluate(f"3) {b_dir.name} 模型启用后（台架模型 v{bench['version']}，{bench['model']['samples']} 条样本，"
+    evaluate(f"3) {b_dir.name} 模型启用后（标准实验台数据拟合模型 v{bench['version']}，{bench['model']['samples']} 条样本，"
              f"流量 {bench['model']['ranges']['flow'][0]:.0f}–{bench['model']['ranges']['flow'][1]:.0f} L/h）：")
     return 0
 

@@ -193,8 +193,8 @@ def analyze(df: pd.DataFrame, cfg: Dict, baseline: Optional[Dict] = None,
             compare: Optional[List] = None) -> Dict:
     """fuel_density_20：当前燃油 20 ℃ 密度（kg/m³，涡轮流量计二级诊断用）。
     sims：[(模型配置, 仿真基准表), ...]；profile：诊断方案 {模型 id: {mode}}。
-    layered：数据试验台模型 + 被试泵参照（adaptive.view.Layered）；给出时用它的预期值，否则用单一模型（cfg 的 model.id）。
-    unavailable：诊断方案指定的试验台模型本次不可用的原因（这时不做模型比较）。
+    layered：标准实验台数据拟合模型 + 被试泵参照（adaptive.view.Layered）；给出时用它的预期值，否则用单一模型（cfg 的 model.id）。
+    unavailable：诊断方案指定的标准实验台数据拟合模型本次不可用的原因（这时不做模型比较）。
     compare：[(名称, 构建函数)]，仅作参考的对比模型（报告中并排显示预期值，不影响结论）。"""
     all_signals = SignalSet.from_config(cfg)
     signals = all_signals.present(df.columns)
@@ -219,7 +219,7 @@ def analyze(df: pd.DataFrame, cfg: Dict, baseline: Optional[Dict] = None,
     if not active:
         view = ModelView(False)
     elif unavailable:
-        view = ModelView(False, "none", "试验台模型", notes=[unavailable])
+        view = ModelView(False, "none", "标准实验台数据拟合模型", notes=[unavailable])
     elif layered is not None:
         from pump_test_bench.app.adaptive.view import model_view as layered_view
         view = layered_view(seg, cfg, signals, unusable, layered)
@@ -445,7 +445,7 @@ def _compare_builders(cfg: Dict, df: pd.DataFrame, sch: Dict, sims, layered, pro
             alt = learning.plan(cfg, df, scheme_mod.merge(sch, {"bench": {"model": "data"}}), sims, specimen,
                                 task_path, file_name, mode)
             if alt["kind"] == "layered":
-                out.append(("试验台模型（数据）", lambda seg, cf, sg, un, dfn, L=alt["layered"]:
+                out.append(("标准实验台数据拟合模型", lambda seg, cf, sg, un, dfn, L=alt["layered"]:
                             layered_view(seg, cf, sg, un, L)))
     if layered is not None:
         for choice in (sch.get("specimen") or {}).get("compare") or []:
@@ -468,10 +468,10 @@ def _models_used(analysis: Dict, sch: Dict, sims, unavailable: Optional[str], co
     view = analysis.get("view")
     out = []
     if unavailable:
-        out.append({"group": "试验台模型", "model": "—", "mode": "未判断", "note": unavailable})
+        out.append({"group": "标准实验台数据拟合模型", "model": "—", "mode": "未判断", "note": unavailable})
     elif view is not None and view.model_id == "bench_data":
         layer = view.layer or {}
-        out.append({"group": "试验台模型", "model": f"数据试验台模型 v{(layer.get('bench') or {}).get('version')}",
+        out.append({"group": "标准实验台数据拟合模型", "model": f"标准实验台数据拟合模型 v{(layer.get('bench') or {}).get('version')}",
                     "mode": MODE.get(view.mode, view.mode), "note": "；".join(view.notes)})
         ref = layer.get("reference")
         anchor = (layer.get("flow_reference") or {}).get("anchor")
@@ -483,7 +483,7 @@ def _models_used(analysis: Dict, sch: Dict, sims, unavailable: Optional[str], co
                                                    else "没有被试泵参照" if not ref else "工况超出参照的范围")
             out.append({"group": "被试泵判断", "model": ref["label"] if ref else "—", "mode": "未判断", "note": why})
     elif view is not None:
-        out.append({"group": "试验台模型", "model": f"单一模型：{view.name or view.model_id}",
+        out.append({"group": "标准实验台数据拟合模型", "model": f"单一模型：{view.name or view.model_id}",
                     "mode": MODE.get(view.mode, view.mode), "note": "；".join(view.notes)})
         out.append({"group": "被试泵判断", "model": f"单一模型：{view.name or view.model_id}",
                     "mode": MODE.get(view.mode, view.mode), "note": "由单一模型给出"})
@@ -523,7 +523,7 @@ def diagnose_frame(df: pd.DataFrame, density: Optional[float] = None, baseline: 
         if pl["kind"] == "layered":
             layered = pl["layered"]
             health = layered.bench.get("health")
-            if health:   # 健康基准随试验台模型：覆盖基准文件中的同名项（噪声、密度、涡轮流量计偏差）
+            if health:   # 健康基准随标准实验台数据拟合模型：覆盖基准文件中的同名项（噪声、密度、涡轮流量计偏差）
                 baseline = {**(baseline or {}), **health}
         elif pl["kind"] == "unavailable":
             unavailable = pl["note"]

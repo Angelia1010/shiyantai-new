@@ -121,8 +121,8 @@ def scheme_options() -> Dict:
     from pump_test_bench.app.diagnosis import scheme as scheme_mod
     bench = store.active_model("bench")
     sims = _sim_options()
-    bench_opts = [{"value": "auto", "label": "自动（有数据试验台模型时用它）", "available": True},
-                  {"value": "data", "label": f"数据试验台模型 v{bench['version']}" if bench else "数据试验台模型（未建立）",
+    bench_opts = [{"value": "auto", "label": "自动（有标准实验台数据拟合模型时用它）", "available": True},
+                  {"value": "data", "label": f"标准实验台数据拟合模型 v{bench['version']}" if bench else "标准实验台数据拟合模型（未建立）",
                    "available": bool(bench)}]
     bench_opts += [{"value": f"sim:{m['id']}", "label": f"单一模型：{m['name']}", "available": m["available"],
                     "engine": m["engine"]} for m in sims if m["system"]]
@@ -213,7 +213,7 @@ def build_specimen(specimen_id: str) -> Dict:
 def build_bench() -> Dict:
     row, notes = learning.build_bench_model("manual")
     if row is None:
-        raise ValueError("台架模型未能建立：" + "；".join(notes))
+        raise ValueError("标准实验台数据拟合模型未能建立：" + "；".join(notes))
     return {"model": _model_brief(row), "notes": notes}
 
 
@@ -274,7 +274,7 @@ def start_import(specimen_id: str, directory: Path, trusted: bool, operator: str
     if not files:
         raise ValueError(f"目录中没有数据文件：{directory}")
     if not trusted and not store.active_model("bench"):
-        raise ValueError("还没有台架模型，无法逐个诊断；请勾选“这些都是正常数据”导入")
+        raise ValueError("还没有标准实验台数据拟合模型，无法逐个诊断；请勾选“这些都是正常数据”导入")
     with _job_lock:
         if _job.get("state") == "running":
             raise RuntimeError("已有导入任务在进行，请等待完成")

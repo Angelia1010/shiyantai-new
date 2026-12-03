@@ -145,7 +145,7 @@ def test_pump_wear_on_new_specimen_is_measured_against_its_own_baseline():
 
 
 def test_unknown_specimen_is_diagnosed_on_bench_layer_only():
-    """没有被试件信息：只按台架模型诊断，不判断被试泵出力（流量差 30% 也不报出力问题）。"""
+    """没有被试件信息：只按标准实验台数据拟合模型诊断，不判断被试泵出力（流量差 30% 也不报出力问题）。"""
     from pump_test_bench.app.diagnosis.engine import diagnose_frame
     df = frame(B_DIR / "N3000-P0.15.txt")
     body = diagnose_frame(df, task_path="/somewhere/新来的被试件", file_name="N3000-P0.15.txt")
@@ -171,7 +171,7 @@ def test_scheme_selects_models_and_comparisons():
     # 被试泵判断“仅作参考”：出力下降只作为注意，不影响结论
     ref = diagnose_frame(df, scheme={"specimen": {"mode": "reference"}}, **kw)
     assert ref["result"] == "normal" and any(f.get("reference_only") for f in ref["findings"])
-    # 不判断被试泵：只用试验台模型
+    # 不判断被试泵：只用标准实验台数据拟合模型
     none = diagnose_frame(df, scheme={"specimen": {"model": "none"}}, **kw)
     assert none["models_used"][1]["mode"] == "未判断" and none["specimen"]["flow_reference"]["anchor"] == "none"
     # 单一模型（上一版的标准台系统模型）+ 数据模型作对比

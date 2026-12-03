@@ -4,7 +4,7 @@
 - specimens           被试件档案：名称、型号、编号、对应的数据目录、固定的通道、状态（学习中 / 已启用）、
                       重新学习的时刻、当前启用的模型；
 - adaptive_samples    样本库：每个稳定段一条（来源文件、诊断任务、质量、诊断结论、用户标记、是否排除）；
-- adaptive_models     模型版本：台架模型（全台一份）与各被试件模型，状态 active / candidate / archived / rejected；
+- adaptive_models     模型版本：标准实验台数据拟合模型（全台一份）与各被试件模型，状态 active / candidate / archived / rejected；
 - adaptive_settings   在台被试件、版本号（每次写入加 1，诊断时按它缓存计算结果）、是否已导入随代码提供的数据；
 - task_feedback       用户对诊断报告的反馈（确认故障 / 误报 / 正常）。
 

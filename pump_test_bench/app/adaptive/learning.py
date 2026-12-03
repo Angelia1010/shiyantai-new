@@ -1,13 +1,13 @@
-"""自主学习流程：样本入库、工况覆盖度、自动建立与验收被试件模型、台架模型候选版本。
+"""自主学习流程：样本入库、工况覆盖度、自动建立与验收被试件模型、标准实验台数据拟合模型候选版本。
 
 每次诊断后（runner 调用 ingest）：
 1. 从数据文件切出稳定段样本，按质量门槛与诊断结论标记（健康 / 可疑 / 未知），存入样本库；
 2. 被试件在学习中、且覆盖度达标时：自动建立被试件模型，交叉验证合格即启用并冻结（之后不再随数据变化，
    被试泵磨损才能被发现）；不合格时记录原因，等更多数据；
-3. 台架模型：自上一版本以来新增的健康样本达到 candidate_after_samples 条、或流量范围明显扩大时，
+3. 标准实验台数据拟合模型：自上一版本以来新增的健康样本达到 candidate_after_samples 条、或流量范围明显扩大时，
    建立候选版本，与当前版本对比后等用户确认（台架是所有诊断的参照，不自动替换）；
-   还没有台架模型时，第一次达到条件即启用。
-用户在“被试件管理”中可以：排除样本、确认/回滚模型版本、被试件维修后重新学习。
+   还没有标准实验台数据拟合模型时，第一次达到条件即启用。
+用户在“诊断模型”中可以：排除样本、确认/回滚模型版本、被试件维修后重新学习。
 """
 import logging
 import math
@@ -172,9 +172,9 @@ def _sim_ref(sp: Optional[Dict], mcfg: Dict, table: Dict, cfg: Dict, bench: Dict
 def plan(cfg: Dict, df: pd.DataFrame, sch: Dict, sims: Optional[List] = None, explicit: Optional[str] = None,
          task_path: Optional[str] = None, file_name: Optional[str] = None, mode: Optional[str] = None) -> Dict:
     """按诊断方案确定本次用哪些模型。返回：
-    {"kind": "layered", "layered": Layered}                    数据试验台模型 + 被试泵参照；
+    {"kind": "layered", "layered": Layered}                    标准实验台数据拟合模型 + 被试泵参照；
     {"kind": "single", "model_id": id, "note": ...}            单一模型（仿真模型页的系统模型，如上一版的标准台系统模型）；
-    {"kind": "unavailable", "note": ...}                       指定的试验台模型本次不可用。"""
+    {"kind": "unavailable", "note": ...}                       指定的标准实验台数据拟合模型本次不可用。"""
     acfg = load_adaptive_config()
     rev = store.revision()
     bench_row = _cached(("bench", rev), _bench)
@@ -185,10 +185,10 @@ def plan(cfg: Dict, df: pd.DataFrame, sch: Dict, sims: Optional[List] = None, ex
         mid = choice[4:]
         if mid in names:
             return {"kind": "single", "model_id": mid}
-        return {"kind": "unavailable", "note": f"诊断方案指定的试验台模型“{mid}”没有可用的结果（未建立或配置改过未重建）"}
+        return {"kind": "unavailable", "note": f"诊断方案指定的标准实验台数据拟合模型“{mid}”没有可用的结果（未建立或配置改过未重建）"}
     if not bench_row:
         if choice == "data":
-            return {"kind": "unavailable", "note": "诊断方案指定了数据试验台模型，但还没有建立（导入正常数据后自动建立）"}
+            return {"kind": "unavailable", "note": "诊断方案指定了标准实验台数据拟合模型，但还没有建立（导入正常数据后自动建立）"}
         return {"kind": "single", "model_id": (cfg.get("model") or {}).get("id", "bench")}
     ident = idf.identify(acfg, df, explicit, task_path, file_name, mode)
     sp = ident["specimen"]
@@ -360,7 +360,7 @@ def _extension(sp: Dict, acfg: Dict) -> List[str]:
     if status == "active":
         return [f"被试件“{sp['name']}”的基准已扩展到新的油温段并启用（v{row['version']}；原范围内与原基准一致）"]
     return [f"被试件“{sp['name']}”的扩展基准 v{row['version']} 在原范围内与原基准相差 {diff * 100:.2f}%，"
-            "可能是被试件状态有变化，请在“被试件与模型”中确认"]
+            "可能是被试件状态有变化，请在“诊断模型”中确认"]
 
 
 def maybe_build_specimen(specimen_id: str) -> List[str]:
@@ -393,7 +393,7 @@ def build_specimen_model(specimen_id: str, trigger: str = "manual") -> Tuple[Opt
         raise ValueError(f"被试件不存在：{specimen_id}")
     bench = store.active_model("bench")
     if not bench:
-        return None, ["还没有台架模型"]
+        return None, ["还没有标准实验台数据拟合模型"]
     acfg = load_adaptive_config()
     model, notes = md.build_specimen(specimen_samples(sp), bench["model"], acfg)
     if model is None:
@@ -422,7 +422,7 @@ def maybe_build_bench() -> List[str]:
         if len(samples) < bcfg["min_samples"]:
             return []
         row, notes = build_bench_model("auto")
-        return [f"台架模型已建立并启用（v{row['version']}）"] if row else []
+        return [f"标准实验台数据拟合模型已建立并启用（v{row['version']}）"] if row else []
     used = set(active["model"].get("sample_ids") or [])
     new = [s for s in samples if s["id"] not in used]
     lo, hi = active["model"]["ranges"]["flow"]
@@ -439,7 +439,7 @@ def maybe_build_bench() -> List[str]:
     if not row:
         return []
     why = "流量范围扩大" if extends else f"新增健康样本 {len(new)} 条"
-    return [f"台架模型候选版本 v{row['version']} 已建立（{why}），请在“被试件管理”中对比后确认"]
+    return [f"标准实验台数据拟合模型候选版本 v{row['version']} 已建立（{why}），请在“诊断模型”中对比后确认"]
 
 
 def compare_bench(new: Dict, old: Dict, samples: List[Dict]) -> Dict:
@@ -471,7 +471,7 @@ def compare_bench(new: Dict, old: Dict, samples: List[Dict]) -> Dict:
 
 
 def compute_health(samples: List[Dict], bench: Dict) -> Dict:
-    """健康基准（随试验台模型一起建立、一起版本管理）：
+    """健康基准（随标准实验台数据拟合模型一起建立、一起版本管理）：
     - signals：各诊断信号的短时波动（噪声检查的基准）；
     - density：密度-温度关系（健康时 质量流量 ÷ 实际流量 = 密度），涡轮流量计复核用；
     - turbine：涡轮流量计模型对各流量计的固有偏差（随工况）。
@@ -497,7 +497,7 @@ def compute_health(samples: List[Dict], bench: Dict) -> Dict:
         for col, v in (s.get("cv") or {}).items():
             cv.setdefault(col, []).append(v)
     health: Dict = {"version": 3, "created": datetime.now().strftime("%Y-%m-%d %H:%M"),
-                    "source": f"试验台模型（{len(rows)} 条健康样本）", "files": len(rows), "ranges": ranges,
+                    "source": f"标准实验台数据拟合模型（{len(rows)} 条健康样本）", "files": len(rows), "ranges": ranges,
                     "signals": {c: {"cv": float(np.median(v))} for c, v in cv.items() if len(v) >= 3}}
     mass_col = (cfg.get("turbine") or {}).get("mass_column")
     pts = [(t, s["values"][mass_col] / q * 1000.0) for s, q, t in rows

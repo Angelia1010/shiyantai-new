@@ -2,7 +2,7 @@
   <div class="sim-page">
     <header class="sim-head">
       <div>
-        <h2>仿真与辅助模型</h2>
+        <h2>标准台系统仿真模型、涡轮流量计仿真模型</h2>
         <p class="lead">
           AMESim、数据拟合的系统模型、涡轮流量计模型等。诊断时用哪个模型、怎样参与结论，在
           <el-button type="text" class="inline-link" @click="$router.push('/autoDiagnosis')">自动诊断 → 诊断方案</el-button>

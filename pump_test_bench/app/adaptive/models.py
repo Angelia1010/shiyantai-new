@@ -3,7 +3,7 @@
 实际流量参照 Q：两只诊断流量计（供油流量1-2、回油流量1-2，9 个诊断信号中的）扣除各自固有偏差后的均值；
 某个被试件的数据中只有一只有读数时就用这一只。两只表的固有偏差只能确定“相差多少”，按各占一半记。
 
-台架模型（与被试件无关）：
+标准实验台数据拟合模型（与被试件无关）：
 - 各流量计固有偏差：读数/Q − 1 = f(ln Q, 油温)；
 - P5、P6：ln P = f(ln Q, 油温, P1)（管路压降随流量约按 Q^0.8 变化，对数形式最自然）；
 - P9 − P1：供油段压降 = f(ln Q, 油温)；
@@ -13,7 +13,7 @@
 被试件模型（每个被试件一份）：
 - 每转流量：ln(Q / 电传转速) = f(转速, 油温, P1)，与容积效率成正比，比直接拟合流量平稳得多；
 - 温升：回油温度 − 供油温度 = f(转速, 油温)（数据中油温不稳定时误差大，超过 max_rise_error 不启用）；
-- 安装偏差：该被试件的健康样本相对台架模型的中位残差（诊断时按当前台架模型重新计算）。
+- 安装偏差：该被试件的健康样本相对标准实验台数据拟合模型的中位残差（诊断时按当前标准实验台数据拟合模型重新计算）。
 """
 import math
 from datetime import datetime
@@ -82,7 +82,7 @@ def output_value(out: Dict, y: float, sample_values: Dict[str, float]) -> Option
     return y
 
 
-# --------------------------------------------------------------------------- 台架模型
+# --------------------------------------------------------------------------- 标准实验台数据拟合模型
 def _fit_with_offsets(candidates, variables: Dict[str, np.ndarray], y: np.ndarray, specs: List[str], w: np.ndarray,
                       groups: np.ndarray, ids: List, shrink: float) -> Tuple[Optional[Dict], Dict[str, float], float]:
     """台架曲线与各被试件（各次安装）的整体偏差交替估计。返回 (拟合结果, 各被试件偏差, 偏差的离散 τ)。
@@ -134,7 +134,7 @@ def build_bench(samples: List[Dict], acfg: Dict) -> Tuple[Optional[Dict], List[s
                                                   [ids[i] for i in idx], shrink)
             if fit:
                 # 流量计的固有偏差取各次安装的平均；两次安装之间的变化（tau、train_offsets）是流量计漂移的迹象，
-                # 只在台架模型摘要中显示，诊断时不扣除（扣除就看不出漂移了）
+                # 只在标准实验台数据拟合模型摘要中显示，诊断时不扣除（扣除就看不出漂移了）
                 meters[col] = {**fit, "tau": tau, "train_offsets": offsets}
         Q = np.array([flow_reference(s["values"], s["flows"], s["temperature"], meters) for s in samples], dtype=float)
     keys = [(sp, round(math.log(q) / 0.1), _tbin(t, cov["temperature_bin"]), round(p / 0.05))
@@ -189,7 +189,7 @@ def elasticity(bench: Dict, column: str, q: float, t: float, p1: float) -> Optio
 
 
 def specimen_offsets(samples: List[Dict], bench: Dict, acfg: Dict) -> Dict[str, Dict]:
-    """该被试件的健康样本相对台架模型的安装偏差 {输出列: {offset, n, sigma}}。
+    """该被试件的健康样本相对标准实验台数据拟合模型的安装偏差 {输出列: {offset, n, sigma}}。
     sigma：扣除安装偏差后、该被试件自己的正常离散（逐个留出估计，样本外）；同一个被试件上的离散
     比所有被试件合在一起的小，样本够多后诊断用它。"""
     shrink = acfg["specimen"]["offset_shrink"]

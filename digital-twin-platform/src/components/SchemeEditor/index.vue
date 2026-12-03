@@ -15,7 +15,7 @@
       </thead>
       <tbody>
         <tr>
-          <td class="g"><b>试验台模型</b><div class="hint">流量计、压力测点、管路、泄漏</div></td>
+          <td class="g"><b>标准实验台数据拟合模型</b><div class="hint">流量计、压力测点、管路、泄漏</div></td>
           <td>
             <el-select v-model="local.bench.model" size="mini" class="wide" :disabled="disabled" @change="emit">
               <el-option v-for="o in options.bench" :key="o.value" :label="optLabel(o)" :value="o.value" />
@@ -46,7 +46,7 @@
             <el-select v-model="local.specimen.model" size="mini" class="wide" :disabled="disabled || single" @change="emit">
               <el-option v-for="o in options.specimen" :key="o.value" :label="optLabel(o)" :value="o.value" />
             </el-select>
-            <div v-if="single" class="hint">试验台模型选了单一模型，被试泵也由它判断</div>
+            <div v-if="single" class="hint">标准实验台数据拟合模型选了单一模型，被试泵也由它判断</div>
           </td>
           <td class="m">
             <el-select v-model="local.specimen.mode" size="mini" :disabled="disabled || single" @change="emit">
