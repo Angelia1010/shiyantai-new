@@ -53,7 +53,9 @@ def diagnose_and_learn(task: Dict, df, density: Optional[float] = None, models: 
         raise
     except Exception:
         logger.exception("确定被试件失败（按未指定被试件诊断）")
-    body = diagnose_frame(df, density, load_baseline(), profile=diag_settings.profile(models), specimen=specimen_id,
+    # 任务没有指定被试件时不当作“指定”传入：诊断按同样的规则再识别一次，报告里写明是怎么识别的（目录 / 在台被试件）
+    body = diagnose_frame(df, density, load_baseline(), profile=diag_settings.profile(models),
+                          specimen=task.get("specimen_id") or None,
                           task_path=task.get("path"), file_name=task.get("file_name"), mode=task.get("mode"))
     if specimen_id and task.get("task_id") and specimen_id != task.get("specimen_id"):
         try:
