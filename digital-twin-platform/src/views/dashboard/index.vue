@@ -203,7 +203,7 @@
               </div>
             </template>
             <template v-if="detail.models && detail.models.length">
-              <div class="section-title">仿真模型对比</div>
+              <div class="section-title">模型预期对比</div>
               <model-compare :models="detail.models" dark />
             </template>
             <div class="section-title">检测明细</div>

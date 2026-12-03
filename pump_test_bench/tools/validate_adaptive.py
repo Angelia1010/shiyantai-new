@@ -49,16 +49,16 @@ def _decisive(body):
     return [c["name"] for c in body.get("causes") or [] if c["severity"] in ("warning", "abnormal")]
 
 
-FAULTS = [
-    ("被试泵出力下降 4%", "pump_wear", {"ratio": 0.04}, "被试泵出力低于预期"),
-    ("被试泵出力下降 8%", "pump_wear", {"ratio": 0.08}, "被试泵出力低于预期"),
-    ("回油流量计偏低 3%", "k_factor", {"col": "R", "ratio": -0.03}, "回油流量"),
-    ("供油流量计偏高 3%", "k_factor", {"col": "S", "ratio": 0.03}, "供油流量"),
-    ("供回油之间泄漏 3%", "leak", {"ratio": 0.03}, "泄漏"),
-    ("两只流量计同时偏低 4%", "k_factor_many", {"names": "SR", "ratio": -0.04}, "两只流量计同时"),
-    ("回油管路阻力增大 +0.012MPa", "return_resistance", {"dp": 0.012}, "回油管路阻力"),
-    ("P6 传感器零漂 −0.012MPa", "pressure_offset", {"col": "P6", "offset": -0.012}, "P6定压压力"),
-    ("回油温度传感器 +5℃", "temp_offset", {"col": "T_RETURN", "offset": 5.0}, "回油温度1-1"),
+FAULTS = [   # （名称、注入函数、参数、首要原因应包含的文字、需要的诊断流量计）
+    ("被试泵出力下降 4%", "pump_wear", {"ratio": 0.04}, "被试泵出力低于预期", "R"),
+    ("被试泵出力下降 8%", "pump_wear", {"ratio": 0.08}, "被试泵出力低于预期", "R"),
+    ("回油流量计偏低 3%", "k_factor", {"col": "R", "ratio": -0.03}, "回油流量", "R"),
+    ("供油流量计偏高 3%", "k_factor", {"col": "S", "ratio": 0.03}, "供油流量", "SR"),
+    ("供回油之间泄漏 3%", "leak", {"ratio": 0.03}, "泄漏", "SR"),
+    ("两只流量计同时偏低 4%", "k_factor_many", {"names": "SR", "ratio": -0.04}, "两只流量计同时", "SR"),
+    ("回油管路阻力增大 +0.012MPa", "return_resistance", {"dp": 0.012}, "回油管路阻力", "R"),
+    ("P6 传感器零漂 −0.012MPa", "pressure_offset", {"col": "P6", "offset": -0.012}, "P6定压压力", "R"),
+    ("回油温度传感器 +5℃", "temp_offset", {"col": "T_RETURN", "offset": 5.0}, "温升异常", "R"),
 ]
 
 
@@ -72,7 +72,7 @@ def _inject(df: pd.DataFrame, fn_name: str, kw: dict, supply: str, ret: str) -> 
     if "names" in kw:
         kw["names"] = [names[k] for k in kw["names"]]
     old = (gen.SUPPLY, gen.RETURN, list(gen.FLOWS))
-    gen.SUPPLY, gen.RETURN, gen.FLOWS[:] = supply, ret, [supply, ret]   # B 的供油流量在 1-1 通道
+    gen.SUPPLY, gen.RETURN, gen.FLOWS[:] = supply, ret, [supply, ret]
     try:
         cols_needed = [supply, ret, gen.MASS, gen.P1, gen.P5, gen.P6, gen.P9, gen.T_SUPPLY, gen.T_RETURN]
         cols = {c: pd.to_numeric(df[c], errors="coerce").to_numpy(dtype=float) for c in cols_needed if c in df.columns}
@@ -147,7 +147,7 @@ def main(argv=None) -> int:
 
     def evaluate(title: str):
         print(f"\n{title}")
-        clean, hits, clean_causes = Counter(), {}, Counter()
+        clean, hits, clean_causes, skipped = Counter(), {}, Counter(), set()
         for k, (_, path, df) in enumerate(frames):
             body = diagnose_frame(df, specimen=sp_b["id"])
             clean[body["result"]] += 1
@@ -155,18 +155,30 @@ def main(argv=None) -> int:
                 clean_causes[c] += 1
             if body["result"] in ("inconclusive",) or k % args.every or not args.faults:
                 continue
+            # 只用 9 个诊断信号：某只诊断流量计全程没有读数时，不参与诊断，需要它的故障不适用
             meters = {m["group"]: m["column"] for m in body["loops"][0]["meters"]} if body["loops"] else {}
-            supply, ret = meters.get("供油", "供油流量1-1"), meters.get("回油", "回油流量1-2")
-            for name, fn, kw, expect in FAULTS:
+            have = ("S" if "供油" in meters else "") + ("R" if "回油" in meters else "")
+            supply, ret = meters.get("供油", "供油流量1-2"), meters.get("回油", "回油流量1-2")
+            for name, fn, kw, expect, needs in FAULTS:
+                if not set(needs) <= set(have):
+                    skipped.add(name)
+                    continue
                 fb = diagnose_frame(_inject(df, fn, kw, supply, ret), specimen=sp_b["id"])
                 causes = _decisive(fb)
                 h = hits.setdefault(name, Counter())
                 h["n"] += 1
                 h["detected"] += bool(causes)
-                h["located"] += bool(causes) and expect in causes[0]
+                ok = bool(causes) and expect in causes[0]
+                h["located"] += ok
+                if causes and not ok:
+                    h["首要原因：" + causes[0]] += 1
         print(f"   无故障：{dict(clean)}；预警/异常原因：{dict(clean_causes) or '无'}")
         for name, h in hits.items():
-            print(f"   {name}：检出 {h['detected']}/{h['n']}，首要原因正确 {h['located']}/{h['n']}")
+            wrong = sorted(((v, key[5:]) for key, v in h.items() if key.startswith("首要原因：")), reverse=True)[:2]
+            print(f"   {name}：检出 {h['detected']}/{h['n']}，首要原因正确 {h['located']}/{h['n']}"
+                  + (f"（其余首要原因：{'、'.join(f'{c} {v}' for v, c in wrong)}）" if wrong else ""))
+        for name in sorted(skipped - set(hits)):
+            print(f"   {name}：不适用（该被试件的数据中只有一只诊断流量计有读数）")
 
     bench = store.active_model("bench")
     evaluate(f"3) {b_dir.name} 模型启用后（台架模型 v{bench['version']}，{bench['model']['samples']} 条样本，"

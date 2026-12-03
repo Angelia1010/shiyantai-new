@@ -12,8 +12,8 @@
     </div>
 
     <!-- 1b. 被试件与模型 -->
-    <specimen-strip v-if="report.specimen" :layer="report.specimen" :learning="report.learning" :history="report.history"
-                    :task-id="taskId" :dark="dark" />
+    <specimen-strip v-if="report.specimen || report.models_used" :layer="report.specimen || {}" :learning="report.learning"
+                    :models-used="report.models_used || []" :task-id="taskId" :dark="dark" />
 
     <!-- 2. 管路示意图 -->
     <section class="block">
@@ -100,7 +100,7 @@
           <div class="finding-detail">{{ f.detail }}</div>
         </div>
       </el-collapse-item>
-      <el-collapse-item v-if="models.length" title="仿真模型对比（稳定段均值）" name="models">
+      <el-collapse-item v-if="models.length" title="模型预期对比（稳定段均值）" name="models">
         <model-compare :models="models" :dark="dark" />
       </el-collapse-item>
       <el-collapse-item v-if="advice" title="处理建议" name="advice">

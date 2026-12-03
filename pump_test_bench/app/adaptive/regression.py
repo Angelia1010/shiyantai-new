@@ -1,5 +1,8 @@
 """带物理结构的回归：候选结构 + 稳健加权最小二乘 + 分组交叉验证选结构。
 
+全系统唯一的拟合引擎：诊断用的试验台模型、被试件模型（本模块的 select_and_fit，按项名），
+以及“仿真与辅助模型”页的数据拟合（simulation/builders/autofit.py，按指数组合调用 select_exponents）。
+
 一个模型 = 一组“项”（如 q、q2、t、qt）的线性组合加截距。变量先标准化（减中心、除尺度），项由标准化后的
 变量相乘得到：x2 = x²、x3 = x³、ab = a·b。候选结构由配置给出（config/adaptive.json），按物理关系排好，
 算法只在这些候选中按交叉验证误差选择，不自由挑项：样本少（几十个工况）时自由挑项会把巧合当规律。
@@ -102,9 +105,20 @@ def weighted_fit(X: np.ndarray, y: np.ndarray, w: np.ndarray, ridge: float = 1e-
     return coef
 
 
-def cv_residuals(terms: Sequence[str], variables: Dict[str, np.ndarray], y: np.ndarray, w: np.ndarray,
+def _design_exps(exps: Sequence[Tuple[int, ...]], Z: np.ndarray) -> np.ndarray:
+    cols = [np.ones(Z.shape[0])] + [np.prod(Z ** np.asarray(e), axis=1) for e in exps]
+    return np.column_stack(cols)
+
+
+def _standardize_cols(X: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+    c = X.mean(axis=0)
+    sd = X.std(axis=0)
+    return c, np.where(sd > MIN_SCALE, sd, 1.0)
+
+
+def cv_exponents(exps: Sequence[Tuple[int, ...]], X: np.ndarray, y: np.ndarray, w: np.ndarray,
                  groups: np.ndarray, ridge: float) -> np.ndarray:
-    """按组留出的交叉验证残差（实测 − 预测）。每一折重新标准化，避免信息泄漏。"""
+    """按组留出的交叉验证残差（实测 − 预测）。组少于 3 个时逐个样本留出；每一折重新标准化。"""
     n = len(y)
     keys = np.asarray(groups)
     unique = np.unique(keys)
@@ -114,14 +128,68 @@ def cv_residuals(terms: Sequence[str], variables: Dict[str, np.ndarray], y: np.n
     for g in unique:
         test = keys == g
         train = ~test
-        if train.sum() < len(terms) + 2:
+        if train.sum() < len(exps) + 2:
             continue
-        sub = {k: v[train] for k, v in variables.items()}
-        center, scale = standardize(sub)
-        coef = weighted_fit(design(terms, _z(sub, center, scale), int(train.sum())), y[train], w[train], ridge)
-        test_vars = {k: v[test] for k, v in variables.items()}
-        pred[test] = design(terms, _z(test_vars, center, scale), int(test.sum())) @ coef
+        c, sd = _standardize_cols(X[train])
+        coef = weighted_fit(_design_exps(exps, (X[train] - c) / sd), y[train], w[train], ridge)
+        pred[test] = _design_exps(exps, (X[test] - c) / sd) @ coef
     return y - pred
+
+
+def select_exponents(candidates: Sequence[Sequence[Tuple[int, ...]]], X: np.ndarray, y: np.ndarray,
+                     w: Optional[np.ndarray] = None, groups: Optional[np.ndarray] = None, ridge: float = 1e-6,
+                     tolerance: float = 0.05) -> Optional[Dict]:
+    """在候选结构（每个候选是一组指数组合，不含常数项）中按交叉验证选一个并用全部数据拟合。
+    返回 {exps, coef（标准化变量下）, centers, scales, sigma, sigma_loo, fit_rms, residuals_cv, candidates, index}。"""
+    X = np.asarray(X, dtype=float)
+    y = np.asarray(y, dtype=float)
+    n = len(y)
+    w = np.ones(n) if w is None else np.asarray(w, dtype=float)
+    groups = np.arange(n) if groups is None else np.asarray(groups)
+    tried = []
+    for k, exps in enumerate(candidates):
+        exps = [tuple(int(v) for v in e) for e in exps]
+        p = len(exps) + 1
+        if n < max(2 * p, p + 3):
+            continue
+        used = {i for e in exps for i, v in enumerate(e) if v}
+        if any(np.ptp(X[:, i]) <= MIN_SCALE for i in used):   # 变量几乎不变时它的项无法估计
+            continue
+        e = cv_exponents(exps, X, y, w, groups, ridge)
+        tried.append({"exps": exps, "cv": robust_rms(e), "params": p, "_e": e, "index": k})
+    tried = [t for t in tried if np.isfinite(t["cv"])]
+    if not tried:
+        return None
+    best = min(t["cv"] for t in tried)
+    chosen = min((t for t in tried if t["cv"] <= best * (1 + tolerance) + 1e-12), key=lambda t: t["params"])
+    c, sd = _standardize_cols(X)
+    F = _design_exps(chosen["exps"], (X - c) / sd)
+    coef = weighted_fit(F, y, w, ridge)
+    fit_r = y - F @ coef
+    loo = cv_exponents(chosen["exps"], X, y, w, np.arange(n), ridge)
+    return {"exps": chosen["exps"], "coef": coef, "centers": c, "scales": sd, "sigma": float(chosen["cv"]),
+            "sigma_loo": float(max(robust_rms(loo), robust_rms(fit_r))), "fit_rms": robust_rms(fit_r),
+            "residuals_cv": chosen["_e"], "index": chosen["index"],
+            "candidates": [{"index": t["index"], "params": t["params"], "cv": round(float(t["cv"]), 6)} for t in tried]}
+
+
+def _term_exps(terms: Sequence[str], names: List[str]) -> List[Tuple[int, ...]]:
+    out = []
+    for term in terms:
+        e = [0] * len(names)
+        for v, power in _base(term):
+            e[names.index(v)] += power
+        out.append(tuple(e))
+    return out
+
+
+def cv_residuals(terms: Sequence[str], variables: Dict[str, np.ndarray], y: np.ndarray, w: np.ndarray,
+                 groups: np.ndarray, ridge: float) -> np.ndarray:
+    """按项名的交叉验证残差（与 cv_exponents 相同）。"""
+    names = sorted(variables)
+    X = np.column_stack([np.asarray(variables[k], dtype=float) for k in names])
+    return cv_exponents(_term_exps(terms, names), X, np.asarray(y, dtype=float), np.asarray(w, dtype=float),
+                        np.asarray(groups), ridge)
 
 
 @dataclass
@@ -146,45 +214,31 @@ class Fitted:
 def select_and_fit(candidates: Sequence[Sequence[str]], variables: Dict[str, np.ndarray], y: np.ndarray,
                    w: Optional[np.ndarray] = None, groups: Optional[np.ndarray] = None, ridge: float = 1e-6,
                    tolerance: float = 0.05, sample_ids: Optional[Sequence[int]] = None) -> Optional[Fitted]:
-    """在候选结构中按交叉验证选一个并用全部数据拟合。数据不够任何候选时返回 None。"""
+    """按项名（q、q2、qt…）给出候选结构的版本（诊断模型用）。数据不够任何候选时返回 None。"""
     y = np.asarray(y, dtype=float)
     n = len(y)
     w = np.ones(n) if w is None else np.asarray(w, dtype=float)
     groups = np.arange(n) if groups is None else np.asarray(groups)
-    ok = np.isfinite(y) & np.all([np.isfinite(np.asarray(v, dtype=float)) for v in variables.values()], axis=0) \
-        if variables else np.isfinite(y)
-    y, w, groups = y[ok], w[ok], groups[ok]
-    variables = {k: np.asarray(v, dtype=float)[ok] for k, v in variables.items()}
+    names = sorted(variables)
+    X = np.column_stack([np.asarray(variables[k], dtype=float) for k in names]) if names else np.zeros((n, 0))
+    ok = np.isfinite(y) & (np.all(np.isfinite(X), axis=1) if names else True)
+    y, w, groups, X = y[ok], w[ok], groups[ok], X[ok]
     ids = list(np.asarray(sample_ids)[ok]) if sample_ids is not None else list(range(len(y)))
-    n = len(y)
-    tried = []
-    for terms in candidates:
-        terms = list(terms)
-        p = len(terms) + 1
-        if n < max(2 * p, p + 3):
-            continue
-        # 变量几乎不变（如只有一个油温段）时它的项无法估计
-        if any(np.ptp(variables[v]) <= MIN_SCALE for v in term_variables(terms)):
-            continue
-        e = cv_residuals(terms, variables, y, w, groups, ridge)
-        tried.append({"terms": terms, "cv": robust_rms(e), "params": p, "_e": e})
-    tried = [t for t in tried if np.isfinite(t["cv"])]
-    if not tried:
+    cands = [list(c) for c in candidates]
+    r = select_exponents([_term_exps(c, names) for c in cands], X, y, w, groups, ridge, tolerance)
+    if r is None:
         return None
-    best = min(t["cv"] for t in tried)
-    chosen = min((t for t in tried if t["cv"] <= best * (1 + tolerance) + 1e-12), key=lambda t: t["params"])
-    center, scale = standardize(variables)
-    coef = weighted_fit(design(chosen["terms"], _z(variables, center, scale), n), y, w, ridge)
-    fit_r = y - design(chosen["terms"], _z(variables, center, scale), n) @ coef
-    e = chosen["_e"]
-    loo = cv_residuals(chosen["terms"], variables, y, w, np.arange(n), ridge)
-    s = robust_scale(e)
-    outliers = [int(ids[i]) for i in np.flatnonzero(np.abs(e) > 4 * s)] if s > 0 else []
+    terms = cands[r["index"]]
+    s = robust_scale(r["residuals_cv"])
+    outliers = [int(ids[i]) for i in np.flatnonzero(np.abs(r["residuals_cv"]) > 4 * s)] if s > 0 else []
     return Fitted(
-        terms=chosen["terms"], coef=[float(c) for c in coef], center=center, scale=scale,
-        ranges={k: [float(np.min(v)), float(np.max(v))] for k, v in variables.items()},
-        sigma=float(chosen["cv"]), sigma_loo=float(max(robust_rms(loo), robust_rms(fit_r))), fit_rms=robust_rms(fit_r), n=n, groups=int(len(np.unique(groups))),
-        candidates=[{"terms": t["terms"], "cv": round(float(t["cv"]), 6)} for t in tried], outliers=outliers)
+        terms=terms, coef=[float(c) for c in r["coef"]],
+        center={k: float(r["centers"][i]) for i, k in enumerate(names)},
+        scale={k: float(r["scales"][i]) for i, k in enumerate(names)},
+        ranges={k: [float(np.min(X[:, i])), float(np.max(X[:, i]))] for i, k in enumerate(names)},
+        sigma=r["sigma"], sigma_loo=r["sigma_loo"], fit_rms=r["fit_rms"], n=len(y),
+        groups=int(len(np.unique(groups))),
+        candidates=[{"terms": cands[c["index"]], "cv": c["cv"]} for c in r["candidates"]], outliers=outliers)
 
 
 def noise(model: Dict) -> float:

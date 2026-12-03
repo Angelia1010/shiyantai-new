@@ -88,7 +88,7 @@
           </el-col>
           <el-col :span="8">
             <div class="specimen-tip">
-              被试件模型学习中时只诊断台架部分；
+              被试件学习中时只按试验台模型诊断；
               <el-button type="text" style="padding: 0" @click="$router.push('/specimens')">被试件与模型</el-button>
             </div>
           </el-col>
@@ -106,41 +106,19 @@
 
     <el-card shadow="never" class="sub-card">
       <div slot="header">
-        <span>仿真模型</span>
-        <el-button type="text" style="float: right; padding: 0" @click="$router.push('/simulation')">管理仿真模型</el-button>
+        <span>本次诊断使用的模型</span>
+        <el-button type="text" style="float: right; padding: 0" @click="$router.push('/specimens?tab=scheme')">保存的诊断方案</el-button>
       </div>
-      <div v-if="!simStatus" class="sim-info">正在读取仿真模型...</div>
-      <template v-else>
-        <div class="sim-info">
-          诊断时按实测工况查各模型的仿真基准表，与模型预期值比较。下面的设置只对本次{{ localConfig.diagnosisMode === 'realtime' ? '（实时模式由后端自动诊断，使用“仿真模型”页保存的诊断方案）' : '诊断生效' }}；
-          默认方案在“仿真模型”页设置。
-        </div>
-        <el-table :data="simStatus.models" size="mini" border class="sim-table">
-          <el-table-column label="模型" min-width="150">
-            <template slot-scope="{ row }">
-              <b>{{ row.name }}</b>
-              <div class="sim-desc">{{ row.description }}</div>
-            </template>
-          </el-table-column>
-          <el-table-column label="基准表" min-width="140">
-            <template slot-scope="{ row }">
-              <span v-if="row.table">{{ row.table.model.label }}<br><span class="sim-desc">{{ row.table.created }}</span></span>
-              <span v-else class="warn">还没有基准表</span>
-            </template>
-          </el-table-column>
-          <el-table-column label="本次诊断" width="130">
-            <template slot-scope="{ row }">
-              <el-select
-                v-model="localConfig.models[row.id]"
-                size="mini"
-                :disabled="!row.table || localConfig.diagnosisMode === 'realtime'"
-              >
-                <el-option v-for="(label, value) in MODE_LABELS" :key="value" :label="label" :value="value" />
-              </el-select>
-            </template>
-          </el-table-column>
-        </el-table>
-      </template>
+      <div class="sim-info">
+        默认是“诊断模型”页保存的方案，这里的修改只对本次{{ localConfig.diagnosisMode === 'realtime' ? '（实时模式由后端自动诊断，使用保存的方案）' : '选择的文件生效' }}。
+      </div>
+      <div v-if="!schemeOptions" class="sim-info">正在读取诊断方案...</div>
+      <scheme-editor
+        v-else
+        v-model="localConfig.scheme"
+        :options="schemeOptions"
+        :disabled="localConfig.diagnosisMode === 'realtime'"
+      />
     </el-card>
 
     <div class="action-bar">
@@ -154,11 +132,12 @@
 
 <script>
 import { getDataDirs } from '@/api/files'
-import { MODE_LABELS, getSimulationStatus } from '@/api/simulation'
-import { getAdaptiveStatus } from '@/api/adaptive'
+import { getAdaptiveStatus, getScheme } from '@/api/adaptive'
+import SchemeEditor from '@/components/SchemeEditor'
 
 export default {
   name: 'ConfigStep',
+  components: { SchemeEditor },
   props: {
     config: {
       type: Object,
@@ -167,19 +146,16 @@ export default {
   },
   data() {
     return {
-      simStatus: null,
-      specimens: [],
-      MODE_LABELS
+      schemeOptions: null,
+      specimens: []
     }
   },
   created() {
     getAdaptiveStatus().then(st => { this.specimens = st.specimens || [] }).catch(() => {})
-    getSimulationStatus().then(st => {
-      this.simStatus = st
-      for (const m of st.models) {
-        if (!(m.id in this.localConfig.models)) this.$set(this.localConfig.models, m.id, m.setting.mode || 'decisive')
-      }
-    }).catch(() => { this.simStatus = { models: [] } })
+    getScheme().then(st => {
+      if (!this.localConfig.scheme) this.$set(this.localConfig, 'scheme', JSON.parse(JSON.stringify(st.scheme)))
+      this.schemeOptions = st.options
+    }).catch(() => { this.schemeOptions = { bench: [], specimen: [] } })
   },
   computed: {
     localConfig: {

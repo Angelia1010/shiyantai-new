@@ -42,7 +42,7 @@ const MEANING = {
   input: '各测点相对模型一致'
 }
 
-/** 报告中的仿真模型对比（report.models）：每个模型各测点的实测 vs 模型预期。 */
+/** 报告中的模型预期对比（report.models）：每个模型各测点的实测 vs 模型预期。 */
 export default {
   name: 'ModelCompare',
   props: {

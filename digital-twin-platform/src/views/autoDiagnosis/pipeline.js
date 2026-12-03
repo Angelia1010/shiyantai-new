@@ -64,9 +64,7 @@ export class DiagnosisPipeline {
       this.onStep(3, '正在诊断分析（含仿真模型对比）...')
       const density = this.config.mediumDensity || null // 当前燃油 20 ℃ 密度，留空时后端用诊断设置
       // 本次诊断的模型参与方式（只传与保存方案不同的部分也可以，这里全部传，后端会校验）
-      const models = {}
-      for (const [id, mode] of Object.entries(this.config.models || {})) models[id] = { mode }
-      report = await diagnoseTask(taskId, density, Object.keys(models).length ? models : undefined)
+      report = await diagnoseTask(taskId, density, this.config.scheme || undefined)
       for (const m of report.models || []) {
         if (m.available) {
           const g = m.group ? `，发现整体偏移 ${(m.group.mode === 'absolute' ? m.group.residual.toFixed(1) : (m.group.residual * 100).toFixed(2) + '%')}` : ''

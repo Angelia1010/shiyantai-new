@@ -138,7 +138,7 @@ def detail(cause: iso.Cause, fit: iso.Fit, labels: Dict[str, str], readings: Dic
                 + vs(col))
     if cause.kind == FLOW_CHANGE:
         parts = [vs(c) for c in readings if c in expected]
-        return (f"两只流量计和 P5、P6 一致地{'低' if v > 0 else '高'}于健康基准按电传转速、油温给出的预期，"
+        return (f"流量计和 P5、P6 一致地{'低' if v > 0 else '高'}于健康基准按电传转速、油温给出的预期，"
                 f"实际流量比预期{'少' if v > 0 else '多'}约 {_pct(v)}。" + "；".join(p for p in parts if p))
     if cause.kind == LEAK:
         return (f"供油流量与模型预期一致，回油流量以及随回油流量变化的 P5、P6 一起偏低，"
@@ -147,12 +147,12 @@ def detail(cause: iso.Cause, fit: iso.Fit, labels: Dict[str, str], readings: Dic
         return (f"两只流量计一致地{'高' if v > 0 else '低'}于预期约 {_pct(v)}，而随流量变化的 P5、P6 与预期一致，"
                 "说明实际流量没有变，是两只流量计共同的测量偏差")
     if cause.kind == RETURN_RESISTANCE:
-        return (f"两只流量计正常，P5、P6 同时高于预期约 {_pct(v)}：流量没变而压力升高，回油管路（流量计、阀、滤网）阻力增大。"
+        return (f"流量计正常，P5、P6 同时高于预期约 {_pct(v)}：流量没变而压力升高，回油管路（流量计、阀、滤网）阻力增大。"
                 + "；".join(p for p in (vs(c) for c in cause.keys) if p))
     if cause.kind == REFERENCE:
-        return (f"两只诊断流量计与 P5、P6 彼此一致，但与辅助流量计（不参与诊断的其他流量计）推算的流量相差约 {_pct(v)}，"
-                "可能是辅助流量计本身有偏差；诊断结论以两只诊断流量计和压力为准")
-    return f"{name} 偏离预期 {_pct(v)}，而与它相邻的压力和两只流量计都正常，更可能是该传感器本身偏了。" + vs(col)
+        return (f"诊断流量计与 P5、P6 彼此一致，但与辅助流量计（不参与诊断的其他流量计）推算的流量相差约 {_pct(v)}，"
+                "可能是辅助流量计本身有偏差；诊断结论以诊断流量计和压力为准")
+    return f"{name} 偏离预期 {_pct(v)}，而与它相邻的压力和流量计都正常，更可能是该传感器本身偏了。" + vs(col)
 
 
 def change_text(kind: str, onset_s: float, shift: Optional[float] = None) -> str:

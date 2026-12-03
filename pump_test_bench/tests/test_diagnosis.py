@@ -174,6 +174,28 @@ def test_temperature_rise():
     assert names(body) == ["温升异常"] and body["causes"][0]["alternatives"]
 
 
+def test_temperature_rise_during_thermal_lag_is_not_judged():
+    from pump_test_bench.app.diagnosis.section_checks import _thermal_lag
+    steady = {"drift": 0.2, "trend": 0, "steady": True, "lag_minutes": 3.0}
+    # 回油比预期冷 8 ℃，正以 3 ℃/min 升温：3 分钟的热惯性内就会追上，是回油温度滞后（加热过程中）
+    lag, r = _thermal_lag({**steady, "return_rate": 3.0}, -8.0)
+    assert lag and r == 0.0
+    # 升温慢（1 ℃/min）：只扣除 3 ℃，其余 5 ℃ 仍判断
+    lag, r = _thermal_lag({**steady, "return_rate": 1.0}, -8.0)
+    assert lag and r == pytest.approx(-5.0)
+    # 回油温度不变，或离预期越来越远：全部判断
+    assert _thermal_lag({**steady, "return_rate": 0.0}, -8.0) == ("", -8.0)
+    assert _thermal_lag({**steady, "return_rate": -3.0}, -8.0) == ("", -8.0)
+    # 段内供油温度在 33–42 ℃ 之间来回波动：只计段内任何一个供油温度都解释不了的部分
+    swing = {"drift": 9.0, "trend": 0, "steady": False, "supply_min": 33.0, "supply_max": 42.0, "supply_mean": 38.0,
+             "return_rate": -0.05, "lag_minutes": 3.0}
+    assert _thermal_lag(swing, -4.0) == ("", 0.0)
+    assert _thermal_lag(swing, -7.0) == ("", -2.0)
+    # 供油温度持续上升 4 ℃：回油偏冷不判断，偏热照常判断
+    rising = {"drift": 4.0, "trend": 1, "steady": False, "lag_minutes": 3.0}
+    assert _thermal_lag(rising, -6.0)[1] == 0.0 and _thermal_lag(rising, 6.0) == ("", 6.0)
+
+
 # ---------------------------------------------------------------- 单信号自检
 def test_sensor_faults_are_excluded_from_comparison():
     frozen = diagnose(_inject(_real(), gen.freeze, "step", col=R))

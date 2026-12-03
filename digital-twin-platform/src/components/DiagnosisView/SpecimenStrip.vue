@@ -8,15 +8,17 @@
         <span class="muted">{{ (layer.identification || {}).text }}</span>
       </div>
       <div class="models">
-        <span>台架 v{{ (layer.bench || {}).version }}</span>
-        <span v-if="layer.specimen_model">被试件基准 v{{ layer.specimen_model.version }}（误差 {{ pct(layer.specimen_model.error) }}）</span>
-        <span>流量参照：{{ ANCHOR_TEXT[(layer.flow_reference || {}).anchor] || '—' }}</span>
-        <span v-if="output != null" :class="['output', { low: output < -0.02 }]">实际流量相对自身基准 {{ signed(output) }}</span>
+        <span v-if="output != null" :class="['output', { low: output < -0.02 }]">实际流量相对被试泵参照 {{ signed(output) }}</span>
       </div>
     </div>
-    <div v-if="channels.length" class="row note">
-      <i class="el-icon-sort" /> {{ channels.join('；') }}
-    </div>
+    <table v-if="modelsUsed.length" class="used">
+      <tr v-for="(m, i) in modelsUsed" :key="i">
+        <td class="g">{{ m.group }}</td>
+        <td>{{ m.model }}</td>
+        <td :class="['mode', { off: m.mode === '未判断' || m.mode === '关闭' }]">{{ m.mode }}</td>
+        <td class="note">{{ m.note }}</td>
+      </tr>
+    </table>
     <div v-if="specimen && specimen.state === 'learning' && coverage" class="row note">
       <i class="el-icon-loading" /> 学习中：合格健康样本 {{ coverage.samples }} 条<template v-if="coverage.missing && coverage.missing.length">，还缺 {{ coverage.missing.join('；') }}</template>
     </div>
@@ -32,7 +34,7 @@
         <el-button size="mini" @click="send('healthy')">确认正常</el-button>
         <el-button size="mini" @click="send('false_alarm')">误报</el-button>
         <el-button size="mini" type="danger" plain @click="send('confirmed')">确认故障</el-button>
-        <el-tooltip content="反馈会标记这次的数据：正常/误报的数据参与该被试件与台架的学习，确认的故障数据不参与训练，作为故障案例保存" placement="top">
+        <el-tooltip content="反馈会标记这次的数据：正常/误报的数据参与该被试件与试验台模型的学习，确认的故障数据不参与训练，作为故障案例保存" placement="top">
           <i class="el-icon-question muted" />
         </el-tooltip>
       </template>
@@ -43,7 +45,6 @@
 <script>
 import { getFeedback, sendFeedback } from '@/api/adaptive'
 
-const ANCHOR_TEXT = { specimen: '被试件健康基准', auxiliary: '辅助流量计（学习期）', none: '两只诊断流量计与压力', legacy: '仿真模型' }
 const VERDICT_TEXT = { confirmed: '已确认故障', false_alarm: '已标为误报', healthy: '已确认正常' }
 
 export default {
@@ -53,22 +54,20 @@ export default {
     learning: { type: Object, default: null },
     history: { type: Object, default: null },
     taskId: { type: String, default: '' },
+    modelsUsed: { type: Array, default: () => [] },
     dark: { type: Boolean, default: false }
   },
   data() {
-    return { feedback: null, ANCHOR_TEXT, VERDICT_TEXT }
+    return { feedback: null, VERDICT_TEXT }
   },
   computed: {
     specimen() { return this.layer.specimen },
     coverage() { return (this.learning && this.learning.coverage) || this.layer.learning || null },
     events() { return (this.learning && this.learning.events) || [] },
-    channels() {
-      return (this.layer.channels || []).map(c => `${c.from} ${c.reason}，已改用 ${c.to}`)
-    },
     output() {
       const ref = this.layer.flow_reference || {}
       if (ref.anchor !== 'specimen' || !ref.specimen) return null
-      const obs = ref.aux || ref.measured
+      const obs = ref.measured
       return obs ? obs / ref.specimen - 1 : null
     }
   },
@@ -116,6 +115,11 @@ export default {
   .output { font-weight: 600; color: #12805c; &.low { color: #b26a00; } }
   .note { color: #6b7a90; font-size: 12px; }
   .event { color: #0b6bcb; font-size: 12px; }
+  .used { width: 100%; border-collapse: collapse; margin: 4px 0; font-size: 12px;
+    td { padding: 2px 10px 2px 0; vertical-align: top; }
+    .g { color: #6b7a90; width: 80px; white-space: nowrap; }
+    .mode { white-space: nowrap; color: #12805c; &.off { color: #8a96a6; } }
+    .note { color: #8a96a6; } }
   .feedback { border-top: 1px dashed #dfe5ec; padding-top: 6px; margin-top: 6px; }
   &.dark {
     background: rgba(255, 255, 255, 0.04);

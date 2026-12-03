@@ -1,7 +1,14 @@
 <template>
   <div class="sim-page">
     <header class="sim-head">
-      <h2>仿真模型</h2>
+      <div>
+        <h2>仿真与辅助模型</h2>
+        <p class="lead">
+          AMESim、数据拟合的系统模型、涡轮流量计模型等。诊断时用哪个模型、怎样参与结论，在
+          <el-button type="text" class="inline-link" @click="$router.push('/specimens?tab=scheme')">诊断模型 → 诊断方案</el-button>
+          中选择：这里的模型可以选作单一模型、被试泵参照或对比模型。
+        </p>
+      </div>
       <div class="head-actions">
         <el-button size="small" type="primary" icon="el-icon-plus" @click="openEditor(null)">新建模型</el-button>
       </div>
@@ -23,10 +30,6 @@
         <div v-if="!loading && !models.length" class="rail-empty">
           还没有仿真模型。
           <el-button type="text" @click="openEditor(null)">新建一个</el-button>
-        </div>
-        <div v-if="profileDirty" class="profile-bar">
-          <span>诊断方案有未保存的修改</span>
-          <el-button size="mini" type="primary" @click="saveProfile">保存方案</el-button>
         </div>
       </nav>
 
@@ -59,26 +62,16 @@
         </div>
 
         <dl class="facts">
-          <div class="fact">
-            <dt>诊断中</dt>
-            <dd>
-              <el-select v-model="profile[current.id].mode" size="mini" class="mode-select" @change="profileDirty = true">
-                <el-option v-for="(label, value) in MODE_LABELS" :key="value" :label="label" :value="value" />
-              </el-select>
-            </dd>
-          </div>
-          <div class="fact">
+          <div class="fact usage">
             <dt>
-              预警 / 异常倍数
-              <el-tooltip content="阈值 = max(下限, 倍数 × 标定离散 σ)，倍数越大越不容易报" placement="top"><i class="el-icon-question" /></el-tooltip>
+              在诊断方案中
+              <el-tooltip content="在“诊断模型 → 诊断方案”中修改" placement="top"><i class="el-icon-question" /></el-tooltip>
             </dt>
-            <dd class="sigma">
-              <el-input-number v-model="profile[current.id].sigma_warn" size="mini" :min="1" :max="20" :step="0.5" controls-position="right"
-                               @change="profileDirty = true" />
-              <span>/</span>
-              <el-input-number v-model="profile[current.id].sigma_alarm" size="mini" :min="1" :max="20" :step="0.5" controls-position="right"
-                               @change="profileDirty = true" />
-              <span class="unit">σ</span>
+            <dd>
+              <template v-if="usageOf(current).length">
+                <el-tag v-for="u in usageOf(current)" :key="u" size="mini" class="usage-tag">{{ u }}</el-tag>
+              </template>
+              <span v-else class="muted">未使用</span>
             </dd>
           </div>
         </dl>
@@ -325,9 +318,10 @@ import * as echarts from 'echarts'
 import { addDataDir, getDataDirs } from '@/api/files'
 import {
   ENGINE_LABELS, KIND_LABELS, MEANING_LABELS, METHOD_LABELS, MODE_LABELS, ROLE_LABELS, buildModelTable, deleteModel,
-  getSimulationStatus, predictModel, resetModelTable, saveDiagnosisProfile,
+  getSimulationStatus, predictModel, resetModelTable,
   updateModel
 } from '@/api/simulation'
+import { getAdaptiveStatus, getScheme } from '@/api/adaptive'
 import { errorMessage } from '@/utils/request'
 import { COMPONENTS } from '@/views/dashboard/scene/components'
 import FitResult from './FitResult'
@@ -347,8 +341,9 @@ export default {
       builders: [],
       curveVar: '',
       job: { state: 'idle' },
-      profile: {},
-      profileDirty: false,
+      scheme: null,
+      specimens: [],
+      turbineModel: 'turbine_large',
       selectedId: '',
       tab: 'formulas',
       openOutputs: {},
@@ -449,11 +444,28 @@ export default {
     },
     /** 列表上的状态：颜色（ok / reference / off / pending）与一句话 */
     statusOf(m) {
-      const mode = (this.profile[m.id] || {}).mode || 'decisive'
       if (!m.table) return { tone: 'pending', text: '还没有模型结果' }
       if (m.table.stale) return { tone: 'pending', text: '配置已修改，需要重建' }
-      if (mode === 'off') return { tone: 'off', text: '诊断中关闭' }
-      return { tone: mode === 'reference' ? 'reference' : 'ok', text: MODE_LABELS[mode] }
+      const used = this.usageOf(m)
+      return used.length ? { tone: 'ok', text: used.join('、') } : { tone: 'off', text: '诊断中未使用' }
+    },
+    /** 该模型在诊断方案中的用途（单一模型、被试泵参照、对比、涡轮流量计复核） */
+    usageOf(m) {
+      const sch = (this.scheme && this.scheme.scheme) || {}
+      const key = `sim:${m.id}`
+      const out = []
+      const bench = sch.bench || {}
+      const spec = sch.specimen || {}
+      if (bench.model === key) out.push(`单一模型（${MODE_LABELS[bench.mode] || ''}）`)
+      if (spec.model === key) out.push(`被试泵参照（${MODE_LABELS[spec.mode] || ''}）`)
+      if ((bench.compare || []).includes(key) || (spec.compare || []).includes(key)) out.push('对比')
+      for (const sp of this.specimens) {
+        if (sp.sim_model === m.id) out.push(`“${sp.name}”的被试泵参照（自动时）`)
+      }
+      if (this.turbineModel === m.id && ((sch.auxiliary || {}).turbine || 'decisive') !== 'off') {
+        out.push(`涡轮流量计复核（${MODE_LABELS[(sch.auxiliary || {}).turbine || 'decisive']}）`)
+      }
+      return out
     },
     /** 模型的方式：内置模型（后端配置的计算） / 数据拟合 / 仿真 */
     methodText(m) {
@@ -507,7 +519,8 @@ export default {
     async saveConfig(m, cfg, message) {
       try {
         await updateModel(m.id, cfg)
-        this.applyStatus(await getSimulationStatus(), true)
+        this.applyStatus(await getSimulationStatus())
+        if (!this.scheme) this.loadScheme()
         this.$message.success(message)
         return true
       } catch (e) {
@@ -553,18 +566,10 @@ export default {
     precisionOf(i) {
       return Math.max(0, -Math.floor(Math.log10(this.stepOf(i))))
     },
-    applyStatus(st, keepProfile = false) {
+    applyStatus(st) {
       this.models = st.models
       if (st.builders) this.builders = st.builders
       this.job = st.job || { state: 'idle' }
-      const p = {}
-      for (const m of st.models) {
-        const saved = { mode: 'decisive', sigma_warn: 3, sigma_alarm: 5, ...m.setting }
-        // 有未保存的修改时保留用户正在改的值，新出现的模型用保存的方案
-        p[m.id] = keepProfile && this.profileDirty && this.profile[m.id] ? this.profile[m.id] : saved
-      }
-      this.profile = p
-      if (!keepProfile) this.profileDirty = false
       for (const m of st.models) {
         if (!m.table || this.conditions[m.id]) continue
         const c = {}
@@ -581,7 +586,8 @@ export default {
     async load() {
       const wasRunning = this.running
       try {
-        this.applyStatus(await getSimulationStatus(), true)
+        this.applyStatus(await getSimulationStatus())
+        if (!this.scheme) this.loadScheme()
         if (wasRunning && this.job.state === 'done' && this.job.result) {
           const r = this.job.result
           this.$message.success(`已建立“${this.job.model_name}”：${r.model}，${r.files} 个正常数据文件`)
@@ -596,13 +602,13 @@ export default {
       }
       if (this.running) this.timer = setTimeout(this.load, 1000)
     },
-    async saveProfile() {
+    async loadScheme() {
       try {
-        const st = await saveDiagnosisProfile(this.profile)
-        this.applyStatus(st)
-        this.$message.success('诊断方案已保存，之后的诊断（含后台自动诊断）按此方案进行')
+        const [sch, st] = await Promise.all([getScheme(), getAdaptiveStatus()])
+        this.scheme = sch
+        this.specimens = st.specimens || []
       } catch (e) {
-        this.$message.error(errorMessage(e))
+        this.scheme = { scheme: {}}
       }
     },
     openEditor(m) {
@@ -749,6 +755,23 @@ $off: #8a96a6;
   background: $paper;
 }
 
+.lead {
+  margin: 6px 0 0;
+  color: $mist;
+  font-size: 13px;
+  max-width: 720px;
+  line-height: 1.6;
+}
+.inline-link {
+  padding: 0;
+  font-size: 13px;
+}
+.usage-tag {
+  margin: 0 6px 4px 0;
+}
+.muted {
+  color: $mist;
+}
 .sim-head {
   display: flex;
   align-items: center;

@@ -25,11 +25,11 @@ export function deleteTasks(taskIds) {
 }
 
 /**
- * 诊断（流量计互校、质量-体积校核、传感器自检、仿真模型对比），返回报告。
- * density = 当前燃油 20 ℃ 密度，留空时用诊断设置里的值；models = 本次临时的诊断方案，留空用保存的方案
+ * 诊断，返回报告。density = 当前燃油 20 ℃ 密度，留空时用诊断设置里的值；
+ * scheme = 本次使用的模型（诊断方案，见“诊断模型”页），留空用保存的方案
  */
-export function diagnoseTask(taskId, density, models) {
-  return request({ url: `${BASE}/tasks/${encodeURIComponent(taskId)}/diagnose`, method: 'post', data: { density, models } })
+export function diagnoseTask(taskId, density, scheme) {
+  return request({ url: `${BASE}/tasks/${encodeURIComponent(taskId)}/diagnose`, method: 'post', data: { density, scheme } })
 }
 
 export function getReport(taskId) {

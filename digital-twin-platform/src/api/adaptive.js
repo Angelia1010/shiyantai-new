@@ -73,6 +73,20 @@ export function getFeedback(taskId) {
   return request({ url: `/api/task/tasks/${encodeURIComponent(taskId)}/feedback`, method: 'get', silent: true })
 }
 
+/**
+ * 诊断方案：{ scheme: { bench: {model, mode, sigma_warn, sigma_alarm, compare}, specimen: {...}, auxiliary: {turbine} },
+ *   options: { bench: [{value, label, available}], specimen: [...] }, modes }
+ */
+export function getScheme() {
+  return request({ url: '/api/task/diagnosis/scheme', method: 'get' })
+}
+
+export function saveScheme(scheme) {
+  return request({ url: '/api/task/diagnosis/scheme', method: 'put', data: scheme })
+}
+
+export const MODE_LABELS = { decisive: '参与结论', reference: '仅作参考', off: '关闭' }
+
 export const STATE_TAG = { learning: 'warning', ready: 'success' }
 export const STATUS_TEXT = { active: '启用中', candidate: '待确认', archived: '已归档', rejected: '未采用' }
 export const STATUS_TAG = { active: 'success', candidate: 'warning', archived: 'info', rejected: 'danger' }

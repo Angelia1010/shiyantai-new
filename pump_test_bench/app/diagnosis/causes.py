@@ -114,13 +114,13 @@ def _isolated_cause(f: Dict, items: List[Dict]) -> Dict:
         advice = "核对当前油品与流量计标定条件；对两只流量计做校准，检查是否有共同原因（同一批次、同一采集模块）。"
     elif kind == hy.RETURN_RESISTANCE:
         name = "回油管路阻力增大"
-        why = "两只流量计正常（流量没变），P5、P6 同时升高，说明被试泵出口到油箱之间的阻力增大"
+        why = "流量计正常（流量没变），P5、P6 同时升高，说明被试泵出口到油箱之间的阻力增大"
         alt = ["P5、P6 两只压力传感器同时偏高（可能性小）"]
         advice = "检查回油滤网、回油流量计、阀门开度，清洗或更换滤芯。"
         label = "回油管路"
     else:  # pressure_sensor
         name = f"{label} 传感器偏差"
-        why = "该压力与相邻的压力、两只流量计都对不上，而其他信号彼此一致，更可能是该传感器零点或量程漂移"
+        why = "该压力与相邻的压力、流量计都对不上，而其他信号彼此一致，更可能是该传感器零点或量程漂移"
         alt = ["该处局部阻力变化（阀门、接头）"]
         advice = f"用标准压力表比对 {label}，停机泄压后检查零点。"
     turbine = _turbine_text(fault)

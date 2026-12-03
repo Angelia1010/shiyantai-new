@@ -1,4 +1,5 @@
-"""自动拟合：按变量角色确定公式结构，用正常数据最小二乘拟合，结果写成多项式公式。
+"""自动拟合：按变量角色确定公式结构，用正常数据拟合（与诊断模型相同的引擎 adaptive/regression.py：
+稳健加权最小二乘、按组交叉验证估计误差），结果写成多项式公式。
 
 为什么按角色定结构，而不是让算法在数据里挑项：
 正常数据通常只有几个油温段（2026-11 数据为 4 段 × 15 个文件）。让算法自由挑项（逐步回归等）时，
@@ -123,10 +124,9 @@ class AutoFitBuilder(SurrogateBuilder):
             return FitResult("k0", {"k0": float(np.mean(y))},
                              {"roles": roles, "terms": 0, "note": "输出在正常数据中不变，或没有可用的变量：按固定值比较"})
         X = np.column_stack([data.variables[n] for n in names]).astype(float)
-        centers = X.mean(axis=0)
-        scales = np.where(X.std(axis=0) > 0, X.std(axis=0), 1.0)
-        Z = (X - centers) / scales
-
+        # 结构按角色确定（主变量最高 max_degree 次、次变量二次、环境变量一次、交叉项），数据不够时依次简化；
+        # 拟合与误差估计用与诊断模型相同的引擎（adaptive/regression.py：稳健加权最小二乘、按组交叉验证）
+        from pump_test_bench.app.adaptive import regression as rg
         degrees = {**ROLE_DEGREE, "main": opts["max_degree"]}
         inter = opts["interactions"]
         while True:
@@ -143,22 +143,20 @@ class AutoFitBuilder(SurrogateBuilder):
                 degrees["main"] = 1
             else:
                 break
-        notes = []
-        if degrees != {**ROLE_DEGREE, "main": opts["max_degree"]} or inter != opts["interactions"]:
-            notes.append(f"数据较少（{len(y)} 个工况），已简化结构：主变量 {degrees['main']} 次、次变量 {degrees['secondary']} 次"
-                         + ("" if inter else "、无交叉项"))
-        degree = degrees["main"]
-
-        F = np.column_stack([np.ones(len(y))] + [np.prod(Z ** np.array(e), axis=1) for e in terms])
-        lam = opts["ridge"] * len(y)
-        P = np.eye(F.shape[1])
-        P[0, 0] = 0.0  # 常数项不加正则
-        coef = np.linalg.solve(F.T @ F + lam * P, F.T @ y)
-        poly = {tuple([0] * len(names)): float(coef[0])}
-        poly.update({e: float(c) for e, c in zip(terms, coef[1:])})
-        raw = expand_standardized(poly, centers, scales)
+        cands = [terms]
+        labels = [(degrees["main"], degrees["secondary"], inter)]
+        r = rg.select_exponents(cands, X, y, groups=np.asarray(data.groups), ridge=opts["ridge"])
+        if r is None:
+            return FitResult("k0", {"k0": float(np.mean(y))},
+                             {"roles": roles, "terms": 0, "note": f"数据太少（{len(y)} 个工况），按固定值比较"})
+        md_, sd_, inter = labels[r["index"]]
+        terms = r["exps"]
+        poly = {tuple([0] * len(names)): float(r["coef"][0])}
+        poly.update({e: float(c) for e, c in zip(terms, r["coef"][1:])})
+        raw = expand_standardized(poly, r["centers"], r["scales"])
         expr, coefs = polynomial_expression(raw, names)
-        info = {"roles": roles, "terms": len(terms) + 1, "degree": degree}
-        if notes:
-            info["note"] = "；".join(notes)
+        info = {"roles": roles, "terms": len(terms) + 1, "degree": md_}
+        if (md_, inter) != (opts["max_degree"], opts["interactions"]) or sd_ != ROLE_DEGREE["secondary"]:
+            info["note"] = (f"数据较少（{len(y)} 个工况），已简化结构：主变量 {md_} 次、次变量 {sd_} 次"
+                            + ("" if inter else "、无交叉项"))
         return FitResult(expr, coefs, info)

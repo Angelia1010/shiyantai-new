@@ -203,18 +203,37 @@ def _inputs(seg: pd.DataFrame, signals: SignalSet, unusable: Set[str]):
     return speed, temp, p1, temp_col
 
 
-def _temperature_drift(seg: pd.DataFrame, col: Optional[str]) -> tuple:
-    """稳定段内油温（1 秒均值）的最大变化，以及变化方向（+1 升温、−1 降温）。"""
+def _second_means(seg: pd.DataFrame, col: Optional[str]) -> Optional[pd.Series]:
     if not col or col not in seg.columns:
-        return 0.0, 0
+        return None
     from pump_test_bench.app.diagnosis.signals import time_axis
     v = pd.to_numeric(seg[col], errors="coerce")
-    t = time_axis(seg)
-    m = v.groupby(np.floor(t).astype(int)).mean().dropna()
-    if len(m) < 2:
+    m = v.groupby(np.floor(time_axis(seg)).astype(int)).mean().dropna()
+    return m if len(m) >= 2 else None
+
+
+def _temperature_drift(seg: pd.DataFrame, col: Optional[str]) -> tuple:
+    """稳定段内油温（1 秒均值）的最大变化，以及单向变化的方向（+1 升温、−1 降温；来回波动时为 0）。"""
+    m = _second_means(seg, col)
+    if m is None:
         return 0.0, 0
     k = max(1, len(m) // 5)
-    return float(m.max() - m.min()), int(np.sign(m.iloc[-k:].mean() - m.iloc[:k].mean()))
+    span, net = float(m.max() - m.min()), float(m.iloc[-k:].mean() - m.iloc[:k].mean())
+    return span, int(np.sign(net)) if span > 0 and abs(net) >= 0.6 * span else 0
+
+
+def _thermal(seg: pd.DataFrame, supply_col: Optional[str], return_col: Optional[str]) -> Dict:
+    """油温是否处于热平衡的依据：供油温度在段内的变化范围与方向，回油温度的变化速度（℃/min）。"""
+    drift, trend = _temperature_drift(seg, supply_col)
+    out = {"drift": drift, "trend": trend}
+    s = _second_means(seg, supply_col)
+    if s is not None:
+        out.update(supply_min=float(s.min()), supply_max=float(s.max()), supply_mean=float(s.mean()))
+    r = _second_means(seg, return_col)
+    if r is not None and len(r) >= 5:
+        x = np.asarray(r.index, dtype=float)
+        out["return_rate"] = float(np.polyfit(x - x.mean(), r.to_numpy(dtype=float), 1)[0] * 60.0)
+    return out
 
 
 def _values(seg: pd.DataFrame, columns) -> Dict[str, float]:
@@ -253,15 +272,12 @@ def model_view(seg: pd.DataFrame, cfg: Dict, signals: SignalSet, unusable: Set[s
         return view
     cols = set(signals.columns) | {o.get("minus") for o in L.bench["outputs"].values()}
     values = _values(seg, [c for c in cols if c])
-    drift, trend = _temperature_drift(seg, temp_col)
-    steady = drift <= float(L.acfg["quality"]["max_temperature_drift"])
+    tr_col = signals.column(RETURN_TEMPERATURE)
+    view.thermal = _thermal(seg, temp_col, tr_col if tr_col not in unusable else None)
+    view.thermal["steady"] = view.thermal["drift"] <= float(L.acfg["quality"]["max_temperature_drift"])
+    view.thermal["lag_minutes"] = float((L.acfg.get("thermal") or {}).get("lag_minutes", 3.0))
     ex = expect(L, signals, seg, values, speed, temp, p1, unusable)
     view.notes += ex.notes
-    if not steady:
-        view.thermal = {"drift": drift, "trend": trend}
-        if L.ref is not None and L.ref.rise is not None and trend:
-            view.notes.append(f"稳定段内油温{'上升' if trend > 0 else '下降'} {drift:.1f} ℃，回油温度滞后于供油温度："
-                              f"回油偏{'冷' if trend > 0 else '热'}可能只是滞后，温升只检查另一个方向的偏离")
     if not ex.q:
         view.notes.append("没有可用的流量读数，无法确定实际流量")
         return view
