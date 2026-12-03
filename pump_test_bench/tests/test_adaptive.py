@@ -292,8 +292,27 @@ def test_scheme_can_pin_a_specimen_baseline():
     opts = service.scheme_options()["options"]["specimen"]
     b = next(s for s in store.list_specimens() if s["name"] == "试验数据保存")
     pinned = next(o for o in opts if o["value"] == f"specimen:{b['id']}")
-    assert pinned["available"] and "数据基准 v" in pinned["label"] and pinned["compare"] is False
+    assert pinned["available"] and pinned["label"] == b["name"]   # 与“诊断模型”页的名称一致
+    sims = {o["label"] for o in service.scheme_options()["options"]["auxiliary"]}
+    assert "涡轮流量计仿真模型（大流量管路）" in sims and "涡轮流量计仿真模型（小流量管路）" in sims
     df = frame(B_DIR / "N2000-P0.15.txt")
     body = diagnose_frame(df, scheme={"specimen": {"model": f"specimen:{b['id']}"}})   # 没有目录信息
     assert body["result"] == "normal"
     assert body["specimen"]["specimen"]["id"] == b["id"] and body["specimen"]["identification"]["text"] == "诊断方案指定"
+
+
+
+def test_scheme_selects_turbine_model():
+    """辅助检查可以选用哪个涡轮流量计仿真模型；健康基准是用另一个模型标定的，就不用它的固有偏差。"""
+    from pump_test_bench.app.diagnosis import turbine_check
+    from pump_test_bench.app.diagnosis.engine import diagnose_frame
+    df = frame(A_DIR / "标准台性能录取数据" / "36-38摄氏度" / "S4975-P0.15.txt")
+    body = diagnose_frame(df, scheme={"auxiliary": {"turbine_model": "sim:turbine_small"}})
+    used = next(m for m in body["models_used"] if m["group"] == "辅助检查")
+    assert used["model"] == "涡轮流量计仿真模型（小流量管路）"
+    # 健康基准用大流量管路模型标定：换成小流量管路模型时不用这份固有偏差
+    seg = df.iloc[: len(df) // 2]
+    cfg = {"turbine": {"model": "turbine_small", "calibrated_model": "turbine_large", "meters": {}}}
+    tc = turbine_check.check(seg, cfg, "回油流量1-2", [], None, {"turbine_model": "turbine_large",
+                             "turbine": {"回油流量1-2": {"coef": [0.1], "ranges": {}, "std": 0.01}}}, 40.0)
+    assert not tc.available

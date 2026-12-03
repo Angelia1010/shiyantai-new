@@ -102,11 +102,14 @@ def check(seg: pd.DataFrame, cfg: Dict, meter: str, sims, density_fn: Optional[D
         return tc
     flow = ck.mean_of(seg[meter])
     calib = ((baseline or {}).get("turbine") or {}).get(meter)
+    tcfg = cfg["turbine"]
+    calibrated = (baseline or {}).get("turbine_model") or tcfg.get("calibrated_model") or tcfg["model"]
+    if calib and calibrated != tcfg["model"]:   # 健康基准是用另一个涡轮流量计仿真模型标定的
+        calib = None
     if calib and calib.get("coef") and temperature is not None:
         bias = float(np.dot(calib["coef"], features(flow, temperature, calib["ranges"])))
         tc.sigma = calib["std"]
     else:
-        tcfg = cfg["turbine"]
         mcfg, table = _model(sims, tcfg["model"])
         col = cfg["turbine"]["meters"][meter].get("hz_column")
         c = ((table.get("calibration") or {}).get("columns") or {}).get(col) if col else None

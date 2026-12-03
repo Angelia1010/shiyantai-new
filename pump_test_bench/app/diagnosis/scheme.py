@@ -27,7 +27,7 @@ GROUPS = ("bench", "specimen")
 DEFAULT: Dict = {
     "bench": {"model": "auto", "mode": "decisive", "sigma_warn": 4.0, "sigma_alarm": 7.0, "compare": []},
     "specimen": {"model": "auto", "mode": "decisive", "sigma_warn": 4.0, "sigma_alarm": 7.0, "compare": []},
-    "auxiliary": {"turbine": "decisive"},
+    "auxiliary": {"turbine": "decisive", "turbine_model": "auto"},
 }
 GROUP_TEXT = {"bench": "标准实验台数据拟合模型", "specimen": "被试泵判断"}
 
@@ -95,6 +95,11 @@ def check(value, partial: bool = True) -> Dict:
             if aux["turbine"] not in MODES:
                 raise ValueError("涡轮流量计复核只能是 decisive、reference 或 off")
             out["auxiliary"]["turbine"] = aux["turbine"]
+        if "turbine_model" in aux:
+            v = str(aux["turbine_model"] or "auto").strip()
+            if v != "auto" and not (v.startswith("sim:") and len(v) > 4):
+                raise ValueError("涡轮流量计复核的模型只能是 auto 或 sim:<模型 id>")
+            out["auxiliary"]["turbine_model"] = v
     return out
 
 
@@ -120,7 +125,17 @@ def saved() -> Dict:
 
 def effective(override: Optional[Dict] = None, saved_scheme: Optional[Dict] = None) -> Dict:
     """生效的方案：默认 ← 保存的 ← 本次临时设置。"""
-    return merge(merge(DEFAULT, saved() if saved_scheme is None else saved_scheme), check(override))
+    out = merge(merge(DEFAULT, saved() if saved_scheme is None else saved_scheme), check(override))
+    spec = out["specimen"]
+    if spec.get("model") == "data":   # 旧选项“该被试件的数据基准”：与“自动”一样先用识别到的被试件的数据基准
+        spec["model"] = "auto"
+    spec["compare"] = [c for c in spec.get("compare") or [] if c != "data"]
+    return out
+
+
+def turbine_model(sch: Dict) -> Optional[str]:
+    v = ((sch or {}).get("auxiliary") or {}).get("turbine_model") or "auto"
+    return v[4:] if v.startswith("sim:") else None
 
 
 def describe(choice: str, names: Dict[str, str]) -> str:

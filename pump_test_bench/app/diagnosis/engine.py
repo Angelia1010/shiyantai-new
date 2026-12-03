@@ -464,6 +464,7 @@ def _compare_builders(cfg: Dict, df: pd.DataFrame, sch: Dict, sims, layered, pro
 
 def _models_used(analysis: Dict, sch: Dict, sims, unavailable: Optional[str], compare: List) -> List[Dict]:
     """报告中“本次使用的模型”：每组用了哪个模型、怎样参与结论；没判断的写明原因。"""
+    from pump_test_bench.app.diagnosis import scheme as scheme_mod
     MODE = {"decisive": "参与结论", "reference": "仅作参考", "off": "关闭"}
     view = analysis.get("view")
     out = []
@@ -488,7 +489,9 @@ def _models_used(analysis: Dict, sch: Dict, sims, unavailable: Optional[str], co
         out.append({"group": "被试泵判断", "model": f"单一模型：{view.name or view.model_id}",
                     "mode": MODE.get(view.mode, view.mode), "note": "由单一模型给出"})
     turbine = (sch.get("auxiliary") or {}).get("turbine", "decisive")
-    out.append({"group": "辅助检查", "model": "涡轮流量计复核", "mode": MODE.get(turbine, turbine),
+    tid = scheme_mod.turbine_model(sch) or (load_config().get("turbine") or {}).get("model", "")
+    tname = next((m.get("name", m["id"]) for m in list_models() if m["id"] == tid), tid)
+    out.append({"group": "辅助检查", "model": tname or "涡轮流量计复核", "mode": MODE.get(turbine, turbine),
                 "note": "一级结论怀疑流量计时才做"})
     for title, _ in compare:
         out.append({"group": "对比", "model": title, "mode": "仅作参考", "note": ""})
@@ -510,6 +513,9 @@ def diagnose_frame(df: pd.DataFrame, density: Optional[float] = None, baseline: 
     if profile is None and (sims or adaptive):
         profile = current_profile()
     sch = scheme_mod.effective(scheme)
+    tm = scheme_mod.turbine_model(sch)
+    if tm and (cfg.get("turbine") or {}).get("model") != tm:
+        cfg = {**cfg, "turbine": {**cfg["turbine"], "model": tm, "calibrated_model": cfg["turbine"].get("model")}}
     layered, unavailable, compare = None, None, []
     if adaptive and sims is not None:
         from pump_test_bench.app.adaptive import learning

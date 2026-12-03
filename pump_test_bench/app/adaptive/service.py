@@ -97,7 +97,8 @@ def _clean_list(value, what: str) -> List[str]:
 
 
 def _sim_options() -> List[Dict]:
-    """仿真模型页中可以用于诊断的模型：能给出压力/流量（单一模型）、能给出流量（被试泵参照）。"""
+    """“仿真与辅助模型”页中的全部模型：能给出压力和流量的（可作单一模型）、能给出流量的（可作被试泵参照），
+    其余（如涡轮流量计仿真模型）用于辅助检查。"""
     from pump_test_bench.app.diagnosis.config import load_config
     from pump_test_bench.app.diagnosis.engine import load_sims
     from pump_test_bench.app.simulation.config import list_models
@@ -108,36 +109,40 @@ def _sim_options() -> List[Dict]:
     for m in list_models():
         cols = {c for o in m.get("outputs") or [] for c in o.get("columns") or []}
         kinds = {diag[c] for c in cols if c in diag}
-        if not kinds & {"flow", "pressure"}:
-            continue
         engine = (m.get("engine") or {}).get("type", "")
         out.append({"id": m["id"], "name": m.get("name", m["id"]), "engine": engine, "available": m["id"] in ready,
-                    "flow": "flow" in kinds, "system": {"flow", "pressure"} <= kinds})
+                    "flow": "flow" in kinds, "system": {"flow", "pressure"} <= kinds,
+                    "auxiliary": not kinds & {"flow", "pressure"}})
     return out
 
 
 def scheme_options() -> Dict:
-    """诊断方案（保存的、生效的）与每组可选的模型。"""
+    """诊断方案（保存的、生效的）与每组可选的模型。名称与“诊断模型”“仿真与辅助模型”两页一致。"""
     from pump_test_bench.app.diagnosis import scheme as scheme_mod
+    from pump_test_bench.app.diagnosis.config import load_config
     bench = store.active_model("bench")
     sims = _sim_options()
-    bench_opts = [{"value": "auto", "label": "自动（有标准实验台数据拟合模型时用它）", "available": True},
-                  {"value": "data", "label": f"标准实验台数据拟合模型 v{bench['version']}" if bench else "标准实验台数据拟合模型（未建立）",
-                   "available": bool(bench)}]
-    bench_opts += [{"value": f"sim:{m['id']}", "label": f"单一模型：{m['name']}", "available": m["available"],
-                    "engine": m["engine"]} for m in sims if m["system"]]
-    spec_opts = [{"value": "auto", "label": "自动（数据基准 → 被试件指定的仿真模型 → 不判断）", "available": True},
-                 {"value": "data", "label": "识别到的被试件的数据基准", "available": True}]
+
+    def sim(m: Dict) -> Dict:
+        return {"value": f"sim:{m['id']}", "label": m["name"], "available": m["available"], "engine": m["engine"]}
+
+    bench_opts = [{"value": "auto", "label": "自动", "available": True},
+                  {"value": "data", "label": "标准实验台数据拟合模型", "available": bool(bench),
+                   "note": "" if bench else "未建立"}]
+    bench_opts += [sim(m) for m in sims if m["system"]]
+    spec_opts = [{"value": "auto", "label": "自动", "available": True}]
     for sp in store.list_specimens():
-        row = store.get_model(sp["active_model"]) if sp.get("state") == "ready" and sp.get("active_model") else None
-        label = f"{sp['name']} 数据基准" + (f" v{row['version']}（误差 {row['summary']['flow']['error'] * 100:.2f}%）"
-                                          if row else "（学习中）")
-        spec_opts.append({"value": f"specimen:{sp['id']}", "label": label, "available": bool(row), "compare": False})
-    spec_opts += [{"value": f"sim:{m['id']}", "label": f"仿真模型：{m['name']}（用该被试件的健康样本标定）",
-                   "available": m["available"], "engine": m["engine"]} for m in sims if m["flow"]]
+        ready = sp.get("state") == "ready" and bool(sp.get("active_model"))
+        spec_opts.append({"value": f"specimen:{sp['id']}", "label": sp["name"], "available": ready,
+                          "note": "" if ready else "学习中"})
+    spec_opts += [sim(m) for m in sims if m["flow"]]
     spec_opts.append({"value": "none", "label": "不判断", "available": True})
+    default_turbine = (load_config().get("turbine") or {}).get("model")
+    aux_opts = [{"value": "auto", "label": "自动", "available": True}]
+    aux_opts += [sim(m) for m in sims if m["auxiliary"] and m["id"] != "bench"]
     return {"scheme": scheme_mod.effective(saved_scheme=scheme_mod.saved()), "default": scheme_mod.DEFAULT,
-            "options": {"bench": bench_opts, "specimen": spec_opts},
+            "options": {"bench": bench_opts, "specimen": spec_opts, "auxiliary": aux_opts},
+            "default_turbine": default_turbine,
             "modes": {"decisive": "参与结论", "reference": "仅作参考", "off": "关闭"}}
 
 

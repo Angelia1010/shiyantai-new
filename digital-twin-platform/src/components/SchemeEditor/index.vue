@@ -69,7 +69,11 @@
         </tr>
         <tr>
           <td class="g"><b>辅助检查</b><div class="hint">一级结论怀疑流量计时才做</div></td>
-          <td>涡轮流量计复核（回油质量流量 → 叶轮转速）</td>
+          <td>
+            <el-select v-model="local.auxiliary.turbine_model" size="mini" class="wide" :disabled="disabled" @change="emit">
+              <el-option v-for="o in options.auxiliary || []" :key="o.value" :label="optLabel(o)" :value="o.value" />
+            </el-select>
+          </td>
           <td class="m">
             <el-select v-model="local.auxiliary.turbine" size="mini" :disabled="disabled" @change="emit">
               <el-option v-for="(label, value) in MODE_LABELS" :key="value" :label="label" :value="value" />
@@ -93,14 +97,14 @@ function clone(v) {
 const EMPTY = {
   bench: { model: 'auto', mode: 'decisive', sigma_warn: 4, sigma_alarm: 7, compare: [] },
   specimen: { model: 'auto', mode: 'decisive', sigma_warn: 4, sigma_alarm: 7, compare: [] },
-  auxiliary: { turbine: 'decisive' }
+  auxiliary: { turbine: 'decisive', turbine_model: 'auto' }
 }
 
 export default {
   name: 'SchemeEditor',
   props: {
     value: { type: Object, default: null },
-    options: { type: Object, default: () => ({ bench: [], specimen: [] }) },
+    options: { type: Object, default: () => ({ bench: [], specimen: [], auxiliary: [] }) },
     disabled: { type: Boolean, default: false }
   },
   data() {
@@ -123,11 +127,12 @@ export default {
       return out
     },
     optLabel(o) {
+      if (o.note) return `${o.label}（${o.note}）`
       return o.available === false ? `${o.label}（当前不可用）` : o.label
     },
     compareOptions(group) {
       const main = this.local[group].model
-      return (this.options[group] || []).filter(o => o.compare !== false && !['auto', 'none', main].includes(o.value))
+      return (this.options[group] || []).filter(o => !['auto', 'none', main].includes(o.value))
     },
     emit() {
       if (this.local.bench.sigma_alarm < this.local.bench.sigma_warn) this.local.bench.sigma_alarm = this.local.bench.sigma_warn

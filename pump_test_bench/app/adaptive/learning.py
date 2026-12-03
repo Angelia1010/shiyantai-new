@@ -540,6 +540,7 @@ def compute_health(samples: List[Dict], bench: Dict) -> Dict:
             turbine[meter] = _fit(tp, ranges)
     if turbine:
         health["turbine"] = turbine
+        health["turbine_model"] = (cfg.get("turbine") or {}).get("model")
     return health
 
 
