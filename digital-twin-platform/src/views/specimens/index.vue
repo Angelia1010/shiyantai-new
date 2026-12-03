@@ -3,8 +3,6 @@
     <header class="sp-head">
       <div>
         <h2>诊断模型</h2>
-        <p class="lead">诊断方案决定诊断时用哪些模型。试验台模型全台共用（换被试件不用重建）；每个被试件自动学习自己的健康基准，
-          学习完成后冻结，之后只和它自己比较。只用 9 个诊断信号。</p>
       </div>
       <div class="head-actions">
         <span class="current-label">在台被试件</span>
@@ -78,8 +76,6 @@
         <div class="sheet-head">
           <div class="title-block">
             <h3>试验台模型</h3>
-            <p class="desc">按实际流量（两只诊断流量计扣除固有偏差后的均值）、油温、P1 给出 P5、P6、P9 与两只流量计的固有偏差，
-              以及健康基准（噪声水平、密度、涡轮流量计偏差）。所有被试件的健康数据一起训练，与被试件无关。</p>
           </div>
           <div class="sheet-actions">
             <el-button size="small" icon="el-icon-cpu" :loading="busy" @click="onBuildBench">用全部健康样本重建</el-button>
