@@ -164,7 +164,11 @@ def test_data_dirs_registered_from_frontend(file_client, env, tmp_path, token):
     h = auth(token)
     assert file_client.get(f"/files?path={outside}", headers=h).status_code == 400  # 未登记
 
-    for bad, reason in (("/", "根目录"), ("/etc", "系统目录"), (str(tmp_path / "nope"), "不存在"), ("rel/dir", "完整路径")):
+    import os
+    from pathlib import Path
+    anchor = Path(tmp_path.anchor)                     # Windows 上是 C:\\，Linux 上是 /
+    system = str(anchor / "Windows") if os.name == "nt" else "/etc"
+    for bad, reason in ((str(anchor), "根目录"), (system, "系统目录"), (str(tmp_path / "nope"), "不存在"), ("rel/dir", "完整路径")):
         resp = file_client.post("/data-dirs", headers=h, json={"path": bad})
         assert resp.status_code == 400 and reason in resp.get_json()["error"], bad
 
