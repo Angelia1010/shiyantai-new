@@ -24,12 +24,7 @@
     </div>
 
     <div v-loading="loading" class="sp-body">
-      <nav class="rail" aria-label="诊断方案、试验台模型与被试件">
-        <button type="button" :class="['rail-item', 'ok', { active: selected === 'scheme' }]" @click="select('scheme')">
-          <span class="rail-name">诊断方案</span>
-          <span class="rail-method">诊断时用哪些模型、怎样参与结论</span>
-          <span class="rail-meta"><i class="dot" />{{ schemeText }}</span>
-        </button>
+      <nav class="rail" aria-label="试验台模型与被试件">
         <div class="rail-title">模型</div>
         <button type="button" :class="['rail-item', bench ? 'ok' : 'pending', { active: selected === 'bench' }]" @click="select('bench')">
           <span class="rail-name">试验台模型</span>
@@ -55,24 +50,8 @@
         <div v-if="!loading && !specimens.length" class="rail-empty">还没有被试件。诊断时会按数据目录自动建档，也可以手动新建。</div>
       </nav>
 
-      <!-- 诊断方案 -->
-      <section v-if="selected === 'scheme'" class="sheet">
-        <div class="sheet-head">
-          <div class="title-block">
-            <h3>诊断方案</h3>
-            <p class="desc">保存的方案用于试验台实时监控与后台自动诊断；在“自动诊断”页处理文件时可以临时修改（只影响那一次）。
-              每份报告都会列出实际用到的模型。</p>
-          </div>
-          <div class="sheet-actions">
-            <el-button size="small" @click="resetScheme">恢复默认</el-button>
-            <el-button size="small" type="primary" :disabled="!schemeDirty" :loading="busy" @click="onSaveScheme">保存方案</el-button>
-          </div>
-        </div>
-        <scheme-editor v-if="schemeDraft" v-model="schemeDraft" :options="schemeOptions" @input="schemeDirty = true" />
-      </section>
-
       <!-- 试验台模型 -->
-      <section v-else-if="selected === 'bench'" class="sheet">
+      <section v-if="selected === 'bench'" class="sheet">
         <div class="sheet-head">
           <div class="title-block">
             <h3>试验台模型</h3>
@@ -339,20 +318,18 @@ import {
   STATE_TAG, TRIGGER_TEXT
 } from '@/api/adaptive'
 import Versions from './Versions'
-import SchemeEditor from '@/components/SchemeEditor'
-import { getScheme, saveScheme } from '@/api/adaptive'
 
 const HEALTH_TEXT = { healthy: '正常', suspect: '可疑', unknown: '未知' }
 
 export default {
   name: 'Specimens',
-  components: { Versions, SchemeEditor },
+  components: { Versions },
   data() {
     return {
       loading: false, busy: false, status: null, selected: 'bench', detail: null, currentId: null,
       job: { state: 'idle' }, timer: null, chart: null,
       editVisible: false, edit: {}, importVisible: false, imp: { path: '', trusted: true },
-      simModel: '', scheme: null, schemeDraft: null, schemeDirty: false,
+      simModel: '',
       STATE_TAG, TRIGGER_TEXT, HEALTH_TEXT
     }
   },
@@ -362,14 +339,6 @@ export default {
     benchCandidate() { return this.status && this.status.bench_candidate },
     benchVersions() { return (this.status && this.status.bench_versions) || [] },
     simModels() { return (this.status && this.status.sim_models) || [] },
-    schemeOptions() { return (this.scheme && this.scheme.options) || { bench: [], specimen: [] } },
-    schemeText() {
-      const sch = this.scheme && this.scheme.scheme
-      if (!sch) return '—'
-      const opts = this.schemeOptions
-      const name = (group, v) => ((opts[group] || []).find(o => o.value === v) || {}).label || v
-      return `试验台：${name('bench', sch.bench.model).replace(/（.*）$/, '')}；被试泵：${name('specimen', sch.specimen.model).replace(/（.*）$/, '')}`
-    },
     jobPercent() { return this.job.total ? Math.round(100 * this.job.done / this.job.total) : 0 },
     coverageGrid() {
       const rows = (this.detail && this.detail.sample_rows) || []
@@ -391,9 +360,7 @@ export default {
     }
   },
   created() {
-    if (this.$route.query.tab === 'scheme') this.selected = 'scheme'
     this.load()
-    this.loadScheme()
   },
   beforeDestroy() {
     clearInterval(this.timer)
@@ -407,7 +374,7 @@ export default {
         this.currentId = this.status.current_specimen
         this.job = this.status.job || { state: 'idle' }
         if (this.job.state === 'running') this.poll()
-        if (keep && this.selected !== 'bench' && this.selected !== 'scheme') {
+        if (keep && this.selected !== 'bench') {
           if (this.specimens.some(s => s.id === this.selected)) await this.loadDetail(this.selected)
           else this.select('bench')
         }
@@ -418,27 +385,7 @@ export default {
     async select(id) {
       this.selected = id
       this.detail = null
-      if (id !== 'bench' && id !== 'scheme') await this.loadDetail(id)
-    },
-    async loadScheme() {
-      this.scheme = await getScheme()
-      this.schemeDraft = JSON.parse(JSON.stringify(this.scheme.scheme))
-      this.schemeDirty = false
-    },
-    resetScheme() {
-      this.schemeDraft = JSON.parse(JSON.stringify(this.scheme.default))
-      this.schemeDirty = true
-    },
-    async onSaveScheme() {
-      this.busy = true
-      try {
-        this.scheme = await saveScheme(this.schemeDraft)
-        this.schemeDraft = JSON.parse(JSON.stringify(this.scheme.scheme))
-        this.schemeDirty = false
-        this.$message.success('诊断方案已保存，之后的诊断（含试验台实时、自动诊断）按此方案进行')
-      } finally {
-        this.busy = false
-      }
+      if (id !== 'bench') await this.loadDetail(id)
     },
     async loadDetail(id) {
       this.detail = await getSpecimen(id)
