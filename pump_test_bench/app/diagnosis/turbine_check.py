@@ -1,4 +1,4 @@
-"""涡轮流量计二级诊断：用涡轮流量计模型复核一级诊断怀疑的流量计。
+"""涡轮流量计二级诊断：用涡轮流量计仿真模型复核一级诊断怀疑的流量计。
 
 涡轮流量计的叶轮转速（Hz）由流过的质量流量、介质密度决定（模型见 config/simulation/turbine_large.json）。
 以回油质量流量计为参照算出该表“应有”的转速，与该表读数按 K 系数换算的转速比较：
@@ -65,10 +65,10 @@ def raw_residual(seg: pd.DataFrame, cfg: Dict, meter: str, sims, density_fn: Opt
     tcfg = cfg.get("turbine") or {}
     spec = (tcfg.get("meters") or {}).get(meter)
     if not spec:
-        return TurbineCheck(meter, False, "该流量计没有配置涡轮流量计模型")
+        return TurbineCheck(meter, False, "该流量计没有配置涡轮流量计仿真模型")
     mcfg, table = _model(sims, tcfg.get("model", ""))
     if mcfg is None:
-        return TurbineCheck(meter, False, f"涡轮流量计模型 {tcfg.get('model')} 没有可用的基准表")
+        return TurbineCheck(meter, False, f"涡轮流量计仿真模型 {tcfg.get('model')} 没有可用的基准表")
     mass_col = tcfg.get("mass_column")
     if not mass_col or mass_col not in seg.columns:
         return TurbineCheck(meter, False, f"数据中没有参照用的质量流量（{mass_col}）")
@@ -83,12 +83,12 @@ def raw_residual(seg: pd.DataFrame, cfg: Dict, meter: str, sims, density_fn: Opt
     model_cfg = _with_temperature(mcfg, spec["temperature_column"])
     cond, notes = condition_of(seg, model_cfg, density_fn)
     if len(cond) < len(table["inputs"]):
-        return TurbineCheck(meter, False, "；".join(notes) or "涡轮流量计模型的工况不完整")
+        return TurbineCheck(meter, False, "；".join(notes) or "涡轮流量计仿真模型的工况不完整")
     from pump_test_bench.app.simulation.table import predict
     pred, _ = predict(table, cond)
     expected = pred.get(mcfg["outputs"][0]["name"])
     if not expected or expected <= 0:
-        return TurbineCheck(meter, False, "涡轮流量计模型没有给出有效的转速")
+        return TurbineCheck(meter, False, "涡轮流量计仿真模型没有给出有效的转速")
     return TurbineCheck(meter, True, measured_hz=float(measured), expected_hz=float(expected),
                         raw=float(measured / expected - 1), condition=cond)
 
@@ -111,7 +111,7 @@ def check(seg: pd.DataFrame, cfg: Dict, meter: str, sims, density_fn: Optional[D
         col = cfg["turbine"]["meters"][meter].get("hz_column")
         c = ((table.get("calibration") or {}).get("columns") or {}).get(col) if col else None
         if not c:
-            tc.available, tc.note = False, "该流量计还没有涡轮流量计模型的固有偏差标定（用健康数据重建健康基准后可用）"
+            tc.available, tc.note = False, "该流量计还没有涡轮流量计仿真模型的固有偏差标定（用健康数据重建健康基准后可用）"
             return tc
         bias, tc.sigma = bias_at(c, mcfg, tc.condition), c["std"]
     tc.residual = tc.raw - bias

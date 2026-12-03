@@ -108,7 +108,7 @@ def test_meter_drift_located_and_confirmed_by_turbine_model():
     body = diagnose(_inject(_real(), gen.k_factor, col=R, ratio=-0.04))
     assert body["result"] == "abnormal" and names(body) == ["回油流量1-2 计量偏差"]
     cause = body["causes"][0]
-    assert cause["confidence"] > 0.8 and "涡轮流量计模型复核" in cause["explanation"]
+    assert cause["confidence"] > 0.8 and "涡轮流量计仿真模型复核" in cause["explanation"]
     turbine = body["loops"][0]["isolation"]["turbine"]
     assert [t["meter"] for t in turbine] == [R] and turbine[0]["verdict"] in ("支持", "无明显影响")
     assert turbine[0]["probability_after"] >= turbine[0]["probability_before"]

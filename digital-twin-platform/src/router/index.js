@@ -69,7 +69,7 @@ export const constantRoutes = [
       path: '',
       name: 'Simulation',
       component: () => import('@/views/simulation/index'),
-      meta: { title: '标准台系统仿真模型、涡轮流量计仿真模型', icon: 'el-icon-cpu' }
+      meta: { title: '仿真与辅助模型', icon: 'el-icon-cpu' }
     }]
   },
   {

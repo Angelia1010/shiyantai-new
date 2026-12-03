@@ -71,7 +71,7 @@
         <section v-if="turbine.length" class="block">
           <div class="block-head">
             <span>涡轮流量计二级诊断</span>
-            <span class="block-sub">怀疑流量计时，用涡轮流量计模型复核叶轮转速</span>
+            <span class="block-sub">怀疑流量计时，用涡轮流量计仿真模型复核叶轮转速</span>
           </div>
           <div v-for="tb in turbine" :key="tb.meter" class="turbine">
             <div class="turbine-name">{{ tb.label }}</div>

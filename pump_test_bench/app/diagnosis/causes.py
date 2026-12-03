@@ -63,9 +63,9 @@ def _turbine_text(fault: Dict) -> str:
     out = []
     for t in fault.get("turbine") or []:
         if not t.get("available"):
-            out.append(f"涡轮流量计模型复核 {t['label']}：无法判断（{t.get('note', '')}）")
+            out.append(f"涡轮流量计仿真模型复核 {t['label']}：无法判断（{t.get('note', '')}）")
             continue
-        out.append(f"涡轮流量计模型复核 {t['label']}：按回油质量流量与油温，叶轮转速应为 {t['expected_hz']:.1f} Hz，"
+        out.append(f"涡轮流量计仿真模型复核 {t['label']}：按回油质量流量与油温，叶轮转速应为 {t['expected_hz']:.1f} Hz，"
                    f"实测 {t['measured_hz']:.1f} Hz（{t['residual'] * 100:+.2f}%），{t.get('verdict', '')}“该表偏离”的判断"
                    f"（可能性 {t['probability_before'] * 100:.0f}% → {t.get('probability_after', 0) * 100:.0f}%）")
     return "；".join(out)
@@ -200,7 +200,7 @@ def infer_causes(findings: List[Dict], signals: Optional[List[Dict]] = None) -> 
     advice = {"noise": "检查信号屏蔽与接地，远离变频器/加热器动力线。",
               "spike": "检查接插件是否松动、前置放大器触发门限。",
               "trend": "故障可能正在发展或间歇出现，建议复测并关注诊断趋势。",
-              "pair": "在“仿真模型”页面建立标准台系统模型后重新诊断，可以定位是哪只流量计或是否泄漏。",
+              "pair": "在“仿真模型”页面建立标准台系统仿真模型后重新诊断，可以定位是哪只流量计或是否泄漏。",
               "setpoint": "检查增压泵控制回路；用标准压力表比对 P1。"}
     signal = ("noise", "spike")
     while pool:

@@ -1,7 +1,7 @@
 """带物理结构的回归：候选结构 + 稳健加权最小二乘 + 分组交叉验证选结构。
 
 全系统唯一的拟合引擎：诊断用的标准实验台数据拟合模型、被试件模型（本模块的 select_and_fit，按项名），
-以及“标准台系统仿真模型、涡轮流量计仿真模型”页的数据拟合（simulation/builders/autofit.py，按指数组合调用 select_exponents）。
+以及“仿真与辅助模型”页的数据拟合（simulation/builders/autofit.py，按指数组合调用 select_exponents）。
 
 一个模型 = 一组“项”（如 q、q2、t、qt）的线性组合加截距。变量先标准化（减中心、除尺度），项由标准化后的
 变量相乘得到：x2 = x²、x3 = x³、ab = a·b。候选结构由配置给出（config/adaptive.json），按物理关系排好，

@@ -351,7 +351,7 @@ def test_custom_simulation_model_crud(task_client, env, token):
     # 内置模型也可以删除：从列表与诊断中去掉，可以恢复
     r = task_client.delete("/simulation/models/turbine_large", headers=auth(token)).get_json()
     assert "turbine_large" not in [m["id"] for m in r["models"]]
-    assert r["deleted_builtins"] == [{"id": "turbine_large", "name": "涡轮流量计模型（大流量管路）"}]
+    assert r["deleted_builtins"] == [{"id": "turbine_large", "name": "涡轮流量计仿真模型（大流量管路）"}]
     assert "turbine_large" not in [c["id"] for c, _ in load_sims()]
     clash = {**model, "id": "turbine_large"}
     assert task_client.post("/simulation/models", headers=auth(token), json=clash).status_code == 400
@@ -393,7 +393,7 @@ def test_formula_preview_and_derived(task_client, env, token):
     err = task_client.post("/simulation/preview", headers=auth(token), json={"config": bad, "path": str(healthy)})
     assert err.status_code == 400 and "后端" in err.get_json()["error"]
 
-    # 在页面上修改内置的涡轮流量计模型（提交的配置不含公式）：公式由后端补回，仍为内置公式
+    # 在页面上修改内置的涡轮流量计仿真模型（提交的配置不含公式）：公式由后端补回，仍为内置公式
     st = task_client.get("/simulation/status", headers=auth(token)).get_json()
     turb = next(m for m in st["models"] if m["id"] == "turbine_large")
     assert "formula" not in turb["config"]["outputs"][0]

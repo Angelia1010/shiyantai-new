@@ -2,7 +2,7 @@
  "version": 3,
  "kind": "formula",
  "model_id": "turbine_large",
- "model_name": "涡轮流量计模型（大流量管路）",
+ "model_name": "涡轮流量计仿真模型（大流量管路）",
  "signature": "319b54cfba4b",
  "created": "2026-11-12 15:42:43",
  "model": {

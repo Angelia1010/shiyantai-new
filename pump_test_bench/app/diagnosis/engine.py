@@ -8,7 +8,7 @@
 3. 流量故障隔离（flow_diagnosis.py → hypotheses.py → isolation.py）：两只流量计、P5、P6 与模型预期一起检验
    “某只流量计偏 / 两只同时偏 / 泄漏 / 实际流量变化（被试泵出力、电传转速信号）/ 回油阻力增大 / P5、P6 传感器偏”
    等假设，取最简洁一致的解释并给出可能性与其他解释；稳定段内有突变或渐变时按变化之后的数据判断（changepoint.py）；
-4. 涡轮流量计二级诊断（turbine_check.py）：怀疑某只流量计时用涡轮流量计模型复核，以较低权重并入隔离；
+4. 涡轮流量计二级诊断（turbine_check.py）：怀疑某只流量计时用涡轮流量计仿真模型复核，以较低权重并入隔离；
 5. 分段检查（section_checks.py）：供油段压差（P9 相对预期）、温升（回油温度相对预期）。
 
 结论分四级：正常 / 预警 / 异常 / 无法判定。
@@ -83,7 +83,7 @@ def _fault_limits(cfg: Dict, column: str, kind: str, mode: str) -> tuple:
 
 def _model_report(view: ModelView, status: Dict, cfg: Dict, loop: Dict) -> List[Dict]:
     """报告中的模型对比：各信号实测 vs 模型预期（展示用；判定由故障隔离与分段检查给出）。"""
-    base = {"id": view.model_id, "name": view.name or "标准台系统模型", "mode": view.mode, "model": view.label,
+    base = {"id": view.model_id, "name": view.name or "标准台系统仿真模型", "mode": view.mode, "model": view.label,
             "table_created": view.table_created, "condition": view.condition, "notes": view.notes,
             "outside": view.outside, "available": view.available, "rows": []}
     for col, e in view.expected.items():
@@ -100,7 +100,7 @@ def _model_report(view: ModelView, status: Dict, cfg: Dict, loop: Dict) -> List[
     out = [base]
     turbine = [t for t in (loop.get("isolation") or {}).get("turbine") or [] if t.get("available")]
     if turbine:
-        out.append({"id": "turbine", "name": "涡轮流量计模型（二级诊断）", "mode": "reference", "model": "",
+        out.append({"id": "turbine", "name": "涡轮流量计仿真模型（二级诊断）", "mode": "reference", "model": "",
                     "available": True, "condition": turbine[0].get("condition", {}), "notes": [], "outside": [],
                     "rows": [{"column": f"{t['label']} 转速", "output": t["label"], "kind": "flow", "unit": "Hz",
                               "mode": "relative", "measured": t["measured_hz"], "expected": t["expected_hz"],
@@ -345,7 +345,7 @@ def build_report_body(analysis: Dict, baseline: Optional[Dict] = None) -> Dict:
     elif result == RESULT_INCONCLUSIVE:
         fault_name, location = "无法判定", "、".join(lp["name"] for lp in active)
         analysis_text = "可用的流量计不足，且没有可用的模型参照，无法判断。"
-        advice = ["确认数据文件包含诊断信号（bench.json 的 signals），并在“仿真模型”页面建立标准台系统模型。"]
+        advice = ["确认数据文件包含诊断信号（bench.json 的 signals），并在“仿真模型”页面建立标准台系统仿真模型。"]
         summary = "无法判定：可用的信号不足"
     else:
         fault_name, location = "未发现异常", "、".join(lp["name"] for lp in active)

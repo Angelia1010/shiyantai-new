@@ -128,7 +128,7 @@
                 <dd>{{ bench.summary.health.density.rho20.toFixed(1) }} kg/m³<br>
                   <small>每 ℃ {{ bench.summary.health.density.slope.toFixed(2) }} kg/m³</small></dd></div>
               <div v-for="t in bench.summary.health.turbine" :key="t.meter" class="fact">
-                <dt>涡轮流量计模型 · {{ t.meter }}</dt>
+                <dt>涡轮流量计仿真模型 · {{ t.meter }}</dt>
                 <dd>固有偏差 {{ fmtSigned(t.bias, true) }}<br><small>离散 {{ pct(t.std) }}（{{ t.n }} 条）</small></dd>
               </div>
             </dl>

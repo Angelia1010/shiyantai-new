@@ -174,7 +174,7 @@ def test_scheme_selects_models_and_comparisons():
     # 不判断被试泵：只用标准实验台数据拟合模型
     none = diagnose_frame(df, scheme={"specimen": {"model": "none"}}, **kw)
     assert none["models_used"][1]["mode"] == "未判断" and none["specimen"]["flow_reference"]["anchor"] == "none"
-    # 单一模型（上一版的标准台系统模型）+ 数据模型作对比
+    # 单一模型（上一版的标准台系统仿真模型）+ 数据模型作对比
     single = diagnose_frame(frame(A_DIR / "标准台性能录取数据" / "36-38摄氏度" / "S4975-P0.15.txt"),
                             scheme={"bench": {"model": "sim:bench", "compare": ["data"]}})
     assert single["models_used"][0]["model"].startswith("单一模型")
@@ -185,7 +185,7 @@ def test_scheme_selects_models_and_comparisons():
 
 
 def test_specimen_reference_from_simulation_model_is_calibrated():
-    """仿真模型作被试泵参照：用该被试件的健康样本标定后使用（这里用上一版的标准台系统模型代替 AMESim）。"""
+    """仿真模型作被试泵参照：用该被试件的健康样本标定后使用（这里用上一版的标准台系统仿真模型代替 AMESim）。"""
     from pump_test_bench.app.diagnosis.engine import diagnose_frame
     body = diagnose_frame(frame(B_DIR / "N2000-P0.15.txt"), scheme={"specimen": {"model": "sim:bench"}},
                           task_path=str(B_DIR), file_name="N2000-P0.15.txt")
@@ -247,7 +247,7 @@ def test_adaptive_api(adaptive_env, token):
     assert dup.status_code == 400 and "已对应" in dup.get_json()["error"]
     assert client.put(f"/adaptive/specimens/{sid}", headers=h, json={"sim_model": "bench"}).get_json()["sim_model"] == "bench"
     bad = client.put(f"/adaptive/specimens/{sid}", headers=h, json={"sim_model": "turbine_large"})
-    assert bad.status_code == 400            # 涡轮流量计模型没有诊断流量输出，不能作为被试泵参照
+    assert bad.status_code == 400            # 涡轮流量计仿真模型没有诊断流量输出，不能作为被试泵参照
     sch = client.get("/diagnosis/scheme", headers=h).get_json()
     assert sch["scheme"]["bench"]["model"] == "auto" and any(o["value"] == "sim:bench" for o in sch["options"]["bench"])
     saved = client.put("/diagnosis/scheme", headers=h, json={"specimen": {"mode": "reference", "compare": ["sim:bench"]}})

@@ -173,7 +173,7 @@ def plan(cfg: Dict, df: pd.DataFrame, sch: Dict, sims: Optional[List] = None, ex
          task_path: Optional[str] = None, file_name: Optional[str] = None, mode: Optional[str] = None) -> Dict:
     """按诊断方案确定本次用哪些模型。返回：
     {"kind": "layered", "layered": Layered}                    标准实验台数据拟合模型 + 被试泵参照；
-    {"kind": "single", "model_id": id, "note": ...}            单一模型（仿真模型页的系统模型，如上一版的标准台系统模型）；
+    {"kind": "single", "model_id": id, "note": ...}            单一模型（仿真模型页的系统模型，如上一版的标准台系统仿真模型）；
     {"kind": "unavailable", "note": ...}                       指定的标准实验台数据拟合模型本次不可用。"""
     acfg = load_adaptive_config()
     rev = store.revision()
@@ -474,7 +474,7 @@ def compute_health(samples: List[Dict], bench: Dict) -> Dict:
     """健康基准（随标准实验台数据拟合模型一起建立、一起版本管理）：
     - signals：各诊断信号的短时波动（噪声检查的基准）；
     - density：密度-温度关系（健康时 质量流量 ÷ 实际流量 = 密度），涡轮流量计复核用；
-    - turbine：涡轮流量计模型对各流量计的固有偏差（随工况）。
+    - turbine：涡轮流量计仿真模型对各流量计的固有偏差（随工况）。
     结构与原来的健康基准文件（diagnosis/baseline.py）相同，诊断时覆盖其中的同名项。"""
     from datetime import datetime
     from pump_test_bench.app.diagnosis import turbine_check

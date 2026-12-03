@@ -32,7 +32,7 @@ def main(argv=None) -> int:
     p = baseline["pair"]
     print(f"两只流量计固有差异：离散 {p['std'] * 100:.2f}%（{p['n']} 个文件）")
     for meter, t in (baseline.get("turbine") or {}).items():
-        print(f"涡轮流量计模型复核 {meter}：离散 {t['std'] * 100:.2f}%（{t['n']} 个文件）")
+        print(f"涡轮流量计仿真模型复核 {meter}：离散 {t['std'] * 100:.2f}%（{t['n']} 个文件）")
     if "density" in baseline:
         d = baseline["density"]
         print(f"密度模型：ρ = {d['rho15']:.1f} {d['slope']:+.3f}·(T−15) kg/m³，残差 {d['resid_std']:.2f}，"

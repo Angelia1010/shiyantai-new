@@ -4,7 +4,7 @@
 
 - bench（标准实验台数据拟合模型）：流量计、压力测点、管路、泄漏。
     model = data          数据学习的标准实验台数据拟合模型（两层模型的台架层，与被试件无关）；
-            sim:<模型 id>  单一模型（仿真模型页中的系统模型，如按电传转速的“标准台系统模型”、AMESim 系统模型）：
+            sim:<模型 id>  单一模型（仿真模型页中的系统模型，如按电传转速的“标准台系统仿真模型”、AMESim 系统模型）：
                           由它给出全部预期值，被试泵判断也以它为准（与上一版相同的方式）；
             auto          有标准实验台数据拟合模型时用它，否则用 bench.json 的 model（单一模型）。
 - specimen（被试泵判断）：被试泵出力、温升。只在 bench 用标准实验台数据拟合模型时有效。
@@ -98,7 +98,7 @@ def merge(base: Dict, override: Optional[Dict]) -> Dict:
 
 
 def saved() -> Dict:
-    """保存的方案；还没保存过时，从上一版的诊断方案迁移（“标准台系统模型”的方式 → 标准实验台数据拟合模型的方式）。"""
+    """保存的方案；还没保存过时，从上一版的诊断方案迁移（“标准台系统仿真模型”的方式 → 标准实验台数据拟合模型的方式）。"""
     from pump_test_bench.app.diagnosis.settings import load_settings
     try:
         data = load_settings()
