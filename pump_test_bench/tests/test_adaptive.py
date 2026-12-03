@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from pump_test_bench.app.adaptive import channels, regression as rg, samples as sm
+from pump_test_bench.app.adaptive import regression as rg, samples as sm
 from pump_test_bench.app.adaptive.config import load_adaptive_config
 from pump_test_bench.app.diagnosis.config import load_config
 
@@ -64,26 +64,35 @@ def test_outside_reports_extrapolation():
     assert name == "n" and d == pytest.approx(0.5)
 
 
-# ---------------------------------------------------------------- 通道自检
-def test_dead_primary_channel_is_replaced():
-    df = frame(B_DIR / "N2000-P0.15.txt")                 # 供油流量1-2 全程为 0，读数在 1-1
-    cfg, notes, used = channels.resolve(df, load_config(), load_adaptive_config())
-    assert used["supply_flow"] == "供油流量1-1" and used["return_flow"] == "回油流量1-2"
-    sig = next(s for s in cfg["signals"] if s["key"] == "supply_flow")
-    assert sig["column"] == "供油流量1-1" and notes[0]["reason"] == "全程没有读数"
+# ---------------------------------------------------------------- 只用 9 个诊断信号
+def test_signal_without_readings_is_not_considered():
+    """新被试件的数据中“供油流量1-2”全为 0：不参与诊断（不换用其他列），只按其余诊断信号判断。"""
+    from pump_test_bench.app.diagnosis.engine import diagnose_frame
+    body = diagnose_frame(frame(B_DIR / "N2000-P0.15.txt"), task_path=str(B_DIR), file_name="N2000-P0.15.txt")
+    assert body["result"] == "normal"
+    note = next(f for f in body["findings"] if f["title"] == "诊断信号没有读数")
+    assert "供油流量1-2" in note["detail"]
+    assert [m["column"] for m in body["loops"][0]["meters"]] == ["回油流量1-2"]
+    used = {c for m in body["models"] for r in m["rows"] for c in [r["column"]]}
+    assert used <= set(sm.diagnosis_columns(load_config())) | {"回油流量1-2 转速"}
 
 
-def test_dropout_mid_test_is_not_a_dead_channel():
+def test_signal_dead_for_a_specimen_that_had_it_is_a_fault():
+    """该被试件以前一直有这个信号，这次整个文件都没有读数：信号中断，按故障报出。"""
+    from pump_test_bench.app.adaptive import store
+    from pump_test_bench.app.diagnosis.engine import diagnose_frame
+    a = next(s for s in store.list_specimens() if s["name"] == "标准台性能录取数据")
     df = frame(A_DIR / "标准台性能录取数据" / "36-38摄氏度" / "S4975-P0.15.txt")
-    df.loc[len(df) // 2:, "供油流量1-2"] = 0.0                # 中途断线：要报故障，不能换通道
-    _, notes, used = channels.resolve(df, load_config(), load_adaptive_config())
-    assert used["supply_flow"] == "供油流量1-2" and not notes
+    df["供油流量1-2"] = 0.0
+    body = diagnose_frame(df, specimen=a["id"])
+    assert body["result"] == "abnormal" and "供油流量1-2" in body["causes"][0]["name"]
 
 
-def test_pinned_channel_wins_when_alive():
-    df = frame(A_DIR / "标准台性能录取数据" / "36-38摄氏度" / "S4975-P0.15.txt")
-    _, notes, used = channels.resolve(df, load_config(), load_adaptive_config(), {"supply_flow": "供油流量1-1"})
-    assert used["supply_flow"] == "供油流量1-1" and notes[0]["reason"] == "被试件档案中指定"
+def test_samples_only_use_diagnosis_signals():
+    found = sm.extract(frame(B_DIR / "N2000-P0.15.txt"), load_adaptive_config(), load_config(), [0.1, 0.15, 0.25])
+    allowed = set(sm.diagnosis_columns(load_config())) | set(sm.auxiliary_columns(load_config()))
+    assert set(found[0]["values"]) <= allowed
+    assert found[0]["flows"] == ["回油流量1-2"] and "供油流量1-2" not in found[0]["signals"]
 
 
 # ---------------------------------------------------------------- 样本与质量门槛
@@ -91,7 +100,7 @@ def test_samples_and_quality_gates():
     acfg, cfg = load_adaptive_config(), load_config()
     good = sm.extract(frame(B_DIR / "N2000-P0.15.txt"), acfg, cfg, [0.1, 0.15, 0.25])
     assert len(good) == 1 and good[0]["quality"]["ok"]
-    assert "供油流量1-2" not in good[0]["flows"] and good[0]["speed"] == pytest.approx(2009, abs=2)
+    assert good[0]["flows"] == ["回油流量1-2"] and good[0]["speed"] == pytest.approx(2009, abs=2)
     drifting = sm.extract(frame(B_DIR / "N1500-P0.25-T35.txt"), acfg, cfg, [0.1, 0.15, 0.25])
     short = sm.extract(frame(B_DIR / "N1000-P0.1-T25.txt"), acfg, cfg, [0.1, 0.15, 0.25])
     assert not short                                          # 1.8 秒的文件：没有稳定段
@@ -118,18 +127,18 @@ def test_directory_name_skips_condition_folders():
 # ---------------------------------------------------------------- 诊断（随代码提供的默认状态）
 def test_new_specimen_data_is_normal_with_its_own_baseline():
     from pump_test_bench.app.diagnosis.engine import diagnose_frame
-    for name in ("N1500-P0.15.txt", "N2500-P0.15-T35.txt", "N3000-P0.25.txt"):
+    for name in ("N2000-P0.15.txt", "N2500-P0.15-T35.txt", "N3000-P0.25.txt"):
         body = diagnose_frame(frame(B_DIR / name), task_path=str(B_DIR), file_name=name)
         layer = body["specimen"]
         assert body["result"] == "normal", (name, body["summary"])
         assert layer["specimen"]["name"] == "试验数据保存" and layer["flow_reference"]["anchor"] == "specimen"
-        assert any(f["title"] == "诊断通道已自动切换" for f in body["findings"])
+        assert body["models_used"][1]["group"] == "被试泵判断" and body["models_used"][1]["mode"] == "参与结论"
 
 
 def test_pump_wear_on_new_specimen_is_measured_against_its_own_baseline():
     from pump_test_bench.app.diagnosis.engine import diagnose_frame
     from pump_test_bench.tools.validate_adaptive import _inject
-    df = _inject(frame(B_DIR / "N2000-P0.15.txt"), "pump_wear", {"ratio": 0.08}, "供油流量1-1", "回油流量1-2")
+    df = _inject(frame(B_DIR / "N2000-P0.15.txt"), "pump_wear", {"ratio": 0.08}, "供油流量1-2", "回油流量1-2")
     body = diagnose_frame(df, task_path=str(B_DIR), file_name="N2000-P0.15.txt")
     assert body["result"] in ("warning", "abnormal") and body["causes"][0]["name"] == "被试泵出力低于预期"
     assert body["loops"][0]["isolation"]["level"] == pytest.approx(-0.08, abs=0.02)
@@ -140,7 +149,7 @@ def test_unknown_specimen_is_diagnosed_on_bench_layer_only():
     from pump_test_bench.app.diagnosis.engine import diagnose_frame
     df = frame(B_DIR / "N3000-P0.15.txt")
     body = diagnose_frame(df, task_path="/somewhere/新来的被试件", file_name="N3000-P0.15.txt")
-    assert body["specimen"]["specimen"] is None and body["specimen"]["flow_reference"]["anchor"] == "auxiliary"
+    assert body["specimen"]["specimen"] is None and body["specimen"]["flow_reference"]["anchor"] == "none"
     assert body["result"] == "normal"
     assert any(f["title"] == "未指定被试件" for f in body["findings"])
 
@@ -151,6 +160,38 @@ def test_wrong_specimen_is_flagged():
     a = next(s for s in store.list_specimens() if s["name"] == "标准台性能录取数据")
     body = diagnose_frame(frame(B_DIR / "N3000-P0.15.txt"), specimen=a["id"])
     assert any(f["title"] == "流量特性与所选被试件明显不符" for f in body["findings"])
+
+
+# ---------------------------------------------------------------- 诊断方案：用户选择模型
+def test_scheme_selects_models_and_comparisons():
+    from pump_test_bench.app.diagnosis.engine import diagnose_frame
+    from pump_test_bench.tools.validate_adaptive import _inject
+    df = _inject(frame(B_DIR / "N2000-P0.15.txt"), "pump_wear", {"ratio": 0.08}, "供油流量1-2", "回油流量1-2")
+    kw = dict(task_path=str(B_DIR), file_name="N2000-P0.15.txt")
+    # 被试泵判断“仅作参考”：出力下降只作为注意，不影响结论
+    ref = diagnose_frame(df, scheme={"specimen": {"mode": "reference"}}, **kw)
+    assert ref["result"] == "normal" and any(f.get("reference_only") for f in ref["findings"])
+    # 不判断被试泵：只用试验台模型
+    none = diagnose_frame(df, scheme={"specimen": {"model": "none"}}, **kw)
+    assert none["models_used"][1]["mode"] == "未判断" and none["specimen"]["flow_reference"]["anchor"] == "none"
+    # 单一模型（上一版的标准台系统模型）+ 数据模型作对比
+    single = diagnose_frame(frame(A_DIR / "标准台性能录取数据" / "36-38摄氏度" / "S4975-P0.15.txt"),
+                            scheme={"bench": {"model": "sim:bench", "compare": ["data"]}})
+    assert single["models_used"][0]["model"].startswith("单一模型")
+    assert [m["mode"] for m in single["models"]][:2] == ["decisive", "reference"]
+    # 指定的模型不可用：不换用别的，写明原因
+    missing = diagnose_frame(df, scheme={"specimen": {"model": "sim:没有这个模型"}}, **kw)
+    assert missing["models_used"][1]["mode"] == "未判断" and "没有这个模型" in missing["models_used"][1]["note"]
+
+
+def test_specimen_reference_from_simulation_model_is_calibrated():
+    """仿真模型作被试泵参照：用该被试件的健康样本标定后使用（这里用上一版的标准台系统模型代替 AMESim）。"""
+    from pump_test_bench.app.diagnosis.engine import diagnose_frame
+    body = diagnose_frame(frame(B_DIR / "N2000-P0.15.txt"), scheme={"specimen": {"model": "sim:bench"}},
+                          task_path=str(B_DIR), file_name="N2000-P0.15.txt")
+    ref = body["specimen"]["reference"]
+    assert ref["kind"] == "sim" and ref["calibrated"] > 10 and abs(ref["offset"]) > 0.05   # 新被试件流量比老被试件大得多
+    assert body["result"] == "normal"
 
 
 # ---------------------------------------------------------------- 学习流程（独立数据库）
@@ -167,7 +208,8 @@ def test_learning_flow_creates_specimen_and_builds_model(adaptive_env, tmp_path)
         events += (body.get("learning") or {}).get("events", [])
     sp = next(s for s in store.list_specimens() if s["name"] == "被试件X")
     assert sp["directories"] == ["被试件X"]
-    assert results.count("normal") >= len(results) - 4      # 其余为 P1 偏离设定档位（数据本身的问题）
+    # 其余是数据本身的情况：P1 偏离设定档位 3 个、只有 1.8 秒的文件、回油流量1-2 读数毛刺、加热中回油比供油冷
+    assert results.count("normal") >= len(results) - 7
     cov = learning.coverage(learning.specimen_samples(sp), load_adaptive_config())
     models = store.list_models("specimen", sp["id"])
     assert sp["state"] == "ready", (events, cov["missing"], cov["bands"], [(m["status"], m["notes"]) for m in models])
@@ -203,10 +245,14 @@ def test_adaptive_api(adaptive_env, token):
     sid = r.get_json()["id"]
     dup = client.post("/adaptive/specimens", headers=h, json={"name": "CB-02", "directories": ["cb01"]})
     assert dup.status_code == 400 and "已对应" in dup.get_json()["error"]
-    assert client.put(f"/adaptive/specimens/{sid}", headers=h,
-                      json={"channel_map": {"supply_flow": "供油流量1-1"}}).get_json()["channel_map"] == {"supply_flow": "供油流量1-1"}
-    bad = client.put(f"/adaptive/specimens/{sid}", headers=h, json={"channel_map": {"supply_flow": "P5低压压力"}})
-    assert bad.status_code == 400
+    assert client.put(f"/adaptive/specimens/{sid}", headers=h, json={"sim_model": "bench"}).get_json()["sim_model"] == "bench"
+    bad = client.put(f"/adaptive/specimens/{sid}", headers=h, json={"sim_model": "turbine_large"})
+    assert bad.status_code == 400            # 涡轮流量计模型没有诊断流量输出，不能作为被试泵参照
+    sch = client.get("/diagnosis/scheme", headers=h).get_json()
+    assert sch["scheme"]["bench"]["model"] == "auto" and any(o["value"] == "sim:bench" for o in sch["options"]["bench"])
+    saved = client.put("/diagnosis/scheme", headers=h, json={"specimen": {"mode": "reference", "compare": ["sim:bench"]}})
+    assert saved.get_json()["scheme"]["specimen"]["mode"] == "reference"
+    assert client.put("/diagnosis/scheme", headers=h, json={"bench": {"mode": "maybe"}}).status_code == 400
     assert client.put("/adaptive/current", headers=h, json={"specimen_id": sid}).get_json()["current_specimen"] == sid
     detail = client.get(f"/adaptive/specimens/{sid}", headers=h).get_json()
     assert detail["state"] == "learning" and detail["coverage"]["missing"]

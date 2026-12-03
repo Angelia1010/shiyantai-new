@@ -19,8 +19,33 @@ import pandas as pd
 
 from pump_test_bench.app.diagnosis.signals import Segment, find_steady, time_axis
 
-PRESSURE_COLUMNS = ("P1进口压力", "P5低压压力", "P6定压压力", "P9控制腔压力")
-EXTRA_COLUMNS = ("回油质量流量1", "回油质量流量2", "回油温度1-2", "供油温度1-1")
+DEAD_LEVEL = {"flow": 1.0, "pressure": 0.002, "temperature": 0.5, "speed": 5.0}
+
+
+def diagnosis_columns(diag_cfg: Dict) -> List[str]:
+    """bench.json 的 9 个诊断信号。"""
+    return [s["column"] for s in diag_cfg.get("signals") or []]
+
+
+def flow_columns(diag_cfg: Dict) -> List[str]:
+    return [s["column"] for s in diag_cfg.get("signals") or [] if s.get("kind") == "flow"]
+
+
+def auxiliary_columns(diag_cfg: Dict) -> List[str]:
+    """涡轮流量计二级诊断另外用到的列（上一版就有：回油质量流量、回油压力）。"""
+    t = diag_cfg.get("turbine") or {}
+    return [c for c in [t.get("mass_column"), "回油压力1-1"] if c]
+
+
+def has_readings(df: pd.DataFrame, column: str, kind: str = "flow") -> bool:
+    """整个文件中该列有没有读数：没有这一列、全程没有一个读数超过 DEAD_LEVEL、或全程恒定不变，都算没有读数。
+    中途掉零（断线故障）算有读数。"""
+    if column not in df.columns:
+        return False
+    v = pd.to_numeric(df[column], errors="coerce").dropna().to_numpy(dtype=float)
+    if len(v) == 0 or np.ptp(v) == 0:
+        return False
+    return bool(np.any(np.abs(v) > DEAD_LEVEL.get(kind, 0.0)))
 
 
 def _num(df: pd.DataFrame, col: str) -> Optional[np.ndarray]:
@@ -79,10 +104,10 @@ def nearest_setpoint(value: float, setpoints: List[float]) -> float:
 
 
 def extract(df: pd.DataFrame, acfg: Dict, diag_cfg: Dict, setpoints: Optional[List[float]] = None) -> List[Dict]:
-    """返回样本列表（可能为空：没有流量或没有稳定段）。"""
+    """返回样本列表（可能为空：没有流量或没有稳定段）。只用 9 个诊断信号（和涡轮流量计二级诊断的列）。"""
     q = acfg["quality"]
     inputs = acfg["inputs"]
-    flows = valid_flows(df, acfg["flow_columns"], q["min_flow"])
+    flows = valid_flows(df, flow_columns(diag_cfg), q["min_flow"])
     if not flows:
         return []
     t = time_axis(df)
@@ -94,14 +119,15 @@ def extract(df: pd.DataFrame, acfg: Dict, diag_cfg: Dict, setpoints: Optional[Li
     steady = dict(diag_cfg.get("steady") or {})
     speed = _num(df, inputs["speed"])
     segs = _distinct(_segments(consensus, t, steady, float(steady.get("min_duration_s", 5))), speed)
-    temp_cols = [inputs["temperature"]] + list(inputs.get("temperature_fallback") or [])
+    temp_cols = [inputs["temperature"]]
+    kinds = {s["column"]: s.get("kind", "") for s in diag_cfg.get("signals") or []}
+    readings = [c for c in diagnosis_columns(diag_cfg) if has_readings(df, c, kinds.get(c, ""))]
     out = []
     for seg in segs:
         sl = slice(seg.start, seg.end)
         tt = t[sl]
         means: Dict[str, float] = {}
-        for col in list(acfg["flow_columns"]) + list(PRESSURE_COLUMNS) + list(EXTRA_COLUMNS) + \
-                [inputs["speed"], inputs["return_temperature"]] + temp_cols:
+        for col in diagnosis_columns(diag_cfg) + auxiliary_columns(diag_cfg):
             v = _num(df, col)
             if v is not None and np.isfinite(v[sl]).any():
                 means[col] = float(np.nanmean(v[sl]))
@@ -111,6 +137,7 @@ def extract(df: pd.DataFrame, acfg: Dict, diag_cfg: Dict, setpoints: Optional[Li
             "duration": round(seg.duration, 2),
             "rows": seg.end - seg.start,
             "flows": [c for c in flows if c in means],
+            "signals": readings,                 # 有读数的诊断信号（该被试件“装了”哪些测点）
             "values": means,
             "speed": means.get(inputs["speed"]),
             "temperature": means.get(temp_col) if temp_col else None,
@@ -145,6 +172,14 @@ def extract(df: pd.DataFrame, acfg: Dict, diag_cfg: Dict, setpoints: Optional[Li
             reasons.append("没有 P1 进口压力")
         if sample["flow"] < q["min_flow"]:
             reasons.append("流量过小")
+        # 健康基准用：各诊断信号的短时波动（噪声水平）、参照用的质量流量是否有效
+        from pump_test_bench.app.diagnosis import checks as ck
+        seg_df = df.iloc[seg.start:seg.end]
+        sample["cv"] = {c: round(v, 6) for c in diagnosis_columns(diag_cfg) if c in seg_df.columns
+                        for v in [ck.window_cv(seg_df[c], tt, float(steady.get("window_s", 1.0)))] if v is not None}
+        mass_col = (diag_cfg.get("turbine") or {}).get("mass_column")
+        sample["mass_ok"] = bool(mass_col and mass_col in seg_df.columns and (means.get(mass_col) or 0) >= 1
+                                 and not ck.is_stuck(seg_df[mass_col]))
         sample["quality"] = {"ok": not reasons, "reasons": reasons}
         out.append(sample)
     return out

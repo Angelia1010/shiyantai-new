@@ -43,7 +43,7 @@ def status() -> Dict:
     return {"bench": _model_brief(bench), "bench_candidate": _model_brief(pending),
             "bench_versions": store.list_models("bench"),
             "specimens": specimens, "current_specimen": store.get_setting("current_specimen"),
-            "channels": {k: v for k, v in (acfg.get("channels") or {}).items() if not k.startswith("_")},
+            "sim_models": [o for o in _sim_options() if o["flow"]],
             "job": job_status()}
 
 
@@ -96,20 +96,53 @@ def _clean_list(value, what: str) -> List[str]:
     return [v.strip() for v in value if v.strip()]
 
 
-def _check_channels(value) -> Dict[str, str]:
-    if not value:
-        return {}
-    if not isinstance(value, dict):
-        raise ValueError("channel_map 必须是对象")
-    channels = {k: v for k, v in (load_adaptive_config().get("channels") or {}).items() if not k.startswith("_")}
-    out = {}
-    for k, v in value.items():
-        if not v:
+def _sim_options() -> List[Dict]:
+    """仿真模型页中可以用于诊断的模型：能给出压力/流量（单一模型）、能给出流量（被试泵参照）。"""
+    from pump_test_bench.app.diagnosis.config import load_config
+    from pump_test_bench.app.diagnosis.engine import load_sims
+    from pump_test_bench.app.simulation.config import list_models
+    cfg = load_config()
+    diag = {s["column"]: s.get("kind") for s in cfg.get("signals") or []}
+    ready = {m["id"] for m, _ in load_sims()}
+    out = []
+    for m in list_models():
+        cols = {c for o in m.get("outputs") or [] for c in o.get("columns") or []}
+        kinds = {diag[c] for c in cols if c in diag}
+        if not kinds & {"flow", "pressure"}:
             continue
-        if k not in channels or v not in channels[k]:
-            raise ValueError(f"通道设置无效：{k} = {v}（可选：{'、'.join(channels.get(k, []))}）")
-        out[k] = v
+        engine = (m.get("engine") or {}).get("type", "")
+        out.append({"id": m["id"], "name": m.get("name", m["id"]), "engine": engine, "available": m["id"] in ready,
+                    "flow": "flow" in kinds, "system": {"flow", "pressure"} <= kinds})
     return out
+
+
+def scheme_options() -> Dict:
+    """诊断方案（保存的、生效的）与每组可选的模型。"""
+    from pump_test_bench.app.diagnosis import scheme as scheme_mod
+    bench = store.active_model("bench")
+    sims = _sim_options()
+    bench_opts = [{"value": "auto", "label": "自动（有数据试验台模型时用它）", "available": True},
+                  {"value": "data", "label": f"数据试验台模型 v{bench['version']}" if bench else "数据试验台模型（未建立）",
+                   "available": bool(bench)}]
+    bench_opts += [{"value": f"sim:{m['id']}", "label": f"单一模型：{m['name']}", "available": m["available"],
+                    "engine": m["engine"]} for m in sims if m["system"]]
+    spec_opts = [{"value": "auto", "label": "自动（数据基准 → 被试件指定的仿真模型 → 不判断）", "available": True},
+                 {"value": "data", "label": "该被试件的数据基准", "available": True}]
+    spec_opts += [{"value": f"sim:{m['id']}", "label": f"仿真模型：{m['name']}（用该被试件的健康样本标定）",
+                   "available": m["available"], "engine": m["engine"]} for m in sims if m["flow"]]
+    spec_opts.append({"value": "none", "label": "不判断", "available": True})
+    return {"scheme": scheme_mod.effective(saved_scheme=scheme_mod.saved()), "default": scheme_mod.DEFAULT,
+            "options": {"bench": bench_opts, "specimen": spec_opts},
+            "modes": {"decisive": "参与结论", "reference": "仅作参考", "off": "关闭"}}
+
+
+def _check_sim_model(value) -> Optional[str]:
+    if not value:
+        return None
+    ids = {m["id"] for m in _sim_options() if m["flow"]}
+    if value not in ids:
+        raise ValueError(f"仿真模型 {value} 不存在或没有流量输出，不能作为被试泵参照")
+    return value
 
 
 def _check_unique(name: str, directories: List[str], exclude: Optional[str] = None) -> None:
@@ -129,9 +162,11 @@ def create_specimen(data: Dict) -> Dict:
         raise ValueError("请填写被试件名称（如型号-编号）")
     directories = _clean_list(data.get("directories"), "directories")
     _check_unique(name, directories)
-    return store.create_specimen(learning.new_specimen_id(), name, str(data.get("model_code") or "").strip(),
-                                 str(data.get("serial") or "").strip(), str(data.get("note") or "").strip(),
-                                 directories, _check_channels(data.get("channel_map")))
+    sp = store.create_specimen(learning.new_specimen_id(), name, str(data.get("model_code") or "").strip(),
+                               str(data.get("serial") or "").strip(), str(data.get("note") or "").strip(), directories)
+    if data.get("sim_model"):
+        sp = store.update_specimen(sp["id"], sim_model=_check_sim_model(data["sim_model"]))
+    return sp
 
 
 def update_specimen(specimen_id: str, data: Dict) -> Dict:
@@ -146,8 +181,8 @@ def update_specimen(specimen_id: str, data: Dict) -> Dict:
         raise ValueError("被试件名称不能为空")
     if "directories" in data:
         fields["directories"] = _clean_list(data["directories"], "directories")
-    if "channel_map" in data:
-        fields["channel_map"] = _check_channels(data["channel_map"])
+    if "sim_model" in data:
+        fields["sim_model"] = _check_sim_model(data["sim_model"])
     _check_unique(fields.get("name", sp["name"]), fields.get("directories", []), exclude=specimen_id)
     return store.update_specimen(specimen_id, **fields)
 

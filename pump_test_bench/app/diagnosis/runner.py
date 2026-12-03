@@ -17,17 +17,18 @@ logger = logging.getLogger(__name__)
 
 
 def run_task_diagnosis(task: Dict, path: Path, operator: str, density: Optional[float] = None,
-                       models: Optional[Dict] = None) -> Dict:
+                       models: Optional[Dict] = None, scheme: Optional[Dict] = None) -> Dict:
     """诊断任务对应的文件，保存报告并返回；失败时把任务标记为 Failed 再抛出。
 
     density：当前燃油 20 ℃ 密度（kg/m³）；不传时用前端“诊断设置”里保存的值，仍没有则用健康基准的密度模型。
-    models：本次诊断临时调整的诊断方案 {模型 id: {mode, sigma_warn, sigma_alarm}}，不传用保存的方案。
+    models：单一模型的诊断方式（仿真模型页，旧版）{模型 id: {mode, ...}}；
+    scheme：本次临时调整的诊断方案（diagnosis/scheme.py，用哪些模型、怎样参与结论），不传用保存的方案。
     """
     try:
         if density is None:
             density = diag_settings.fuel_density_20()
         _, df = read_table(path)
-        body = diagnose_and_learn(task, df, density, models)
+        body = diagnose_and_learn(task, df, density, models, scheme=scheme)
         _attach_history(task, body)
         report = build_report(task, body, operator=operator)
         repo.save_report(task["task_id"], report, render_docx(report))
@@ -42,7 +43,7 @@ def run_task_diagnosis(task: Dict, path: Path, operator: str, density: Optional[
 
 
 def diagnose_and_learn(task: Dict, df, density: Optional[float] = None, models: Optional[Dict] = None,
-                       learn: bool = True) -> Dict:
+                       learn: bool = True, scheme: Optional[Dict] = None) -> Dict:
     """确定被试件（目录没有对应档案时按目录名新建）→ 诊断 → 样本入库与自主学习。
     学习出错不影响诊断结果。"""
     from pump_test_bench.app.adaptive import learning
@@ -56,7 +57,8 @@ def diagnose_and_learn(task: Dict, df, density: Optional[float] = None, models: 
     # 任务没有指定被试件时不当作“指定”传入：诊断按同样的规则再识别一次，报告里写明是怎么识别的（目录 / 在台被试件）
     body = diagnose_frame(df, density, load_baseline(), profile=diag_settings.profile(models),
                           specimen=task.get("specimen_id") or None,
-                          task_path=task.get("path"), file_name=task.get("file_name"), mode=task.get("mode"))
+                          task_path=task.get("path"), file_name=task.get("file_name"), mode=task.get("mode"),
+                          scheme=scheme)
     if specimen_id and task.get("task_id") and specimen_id != task.get("specimen_id"):
         try:
             repo.set_specimen(task["task_id"], specimen_id)

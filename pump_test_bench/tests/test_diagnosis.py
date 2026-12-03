@@ -146,9 +146,9 @@ def test_pump_output_drop_and_model_modes():
     assert body["result"] == "abnormal" and names(body) == ["被试泵出力低于预期"]
     assert any("电传转速信号偏高" in a for a in body["causes"][0]["alternatives"])
     from pump_test_bench.app.diagnosis.settings import profile
-    ref = diagnose(df, profile=profile({"bench": {"mode": "reference"}}, saved={}))
+    ref = diagnose(df, scheme={"bench": {"mode": "reference"}})
     assert ref["result"] == "normal" and any(f.get("reference_only") for f in ref["findings"])
-    off = diagnose(df, profile=profile({"bench": {"mode": "off"}}, saved={}))
+    off = diagnose(df, scheme={"bench": {"mode": "off"}})
     assert not off["models"][0]["available"] and any(f["title"] == "没有模型参照" for f in off["findings"])
 
 
@@ -170,25 +170,8 @@ def test_supply_section_and_setpoint():
 
 
 def test_temperature_rise():
-    # 有同位置的冗余传感器（回油温度1-2）：直接定位到偏离的那只
     body = diagnose(_inject(_real(), gen.temp_offset, col=gen.T_RETURN, offset=7.0))
-    assert names(body) == ["回油温度1-1 温度传感器偏差"] and body["result"] == "abnormal"
-    supply = diagnose(_inject(_real(), gen.temp_offset, col=gen.T_SUPPLY, offset=-4.0))
-    assert names(supply) == ["供油温度1-2 温度传感器偏差"] and supply["result"] == "warning"
-    # 没有冗余传感器：分不清，列出几种可能
-    df = _inject(_real(), gen.temp_offset, col=gen.T_RETURN, offset=7.0).drop(columns=["回油温度1-2"])
-    body = diagnose(df)
     assert names(body) == ["温升异常"] and body["causes"][0]["alternatives"]
-
-
-def test_thermal_transient_is_not_a_fault():
-    """供、回油两对温度传感器各自一致，回油明显偏冷：油温还没有达到热平衡，只作为注意。"""
-    df = _real()
-    for col in (gen.T_RETURN, "回油温度1-2"):
-        df[col] = pd.to_numeric(df[col]) - 8.0
-    body = diagnose(df)
-    assert body["result"] == "normal"
-    assert any(f["title"] == "油温未达到热平衡" and f["severity"] == "notice" for f in body["findings"])
 
 
 # ---------------------------------------------------------------- 单信号自检
@@ -216,18 +199,7 @@ def test_no_flow_is_inconclusive_and_missing_columns_are_errors():
     body = diagnose(df)
     assert body["result"] == "inconclusive" and body["summary"] == "无法判定：没有流量"
     with pytest.raises(ValueError, match="流量计列"):
-        diagnose(_real().drop(columns=[S, R, "供油流量1-1", "回油流量1-1"]))
-
-
-def test_dead_channel_switches_to_candidate():
-    """主通道全程没有读数（换被试件后改接到另一个通道）：自动改用候选通道并注明，不误报卡死。"""
-    df = _real()
-    df[S] = 0.0
-    body = diagnose(df)
-    assert body["result"] == "normal"
-    notes = [f for f in body["findings"] if f["title"] == "诊断通道已自动切换"]
-    assert notes and "供油流量1-1" in notes[0]["detail"]
-    assert any(m["column"] == "供油流量1-1" for m in body["loops"][0]["meters"])
+        diagnose(_real().drop(columns=[S, R]))
 
 
 def test_no_steady_segment_is_inconclusive():

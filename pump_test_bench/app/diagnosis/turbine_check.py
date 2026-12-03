@@ -58,8 +58,10 @@ def _hz_spec(spec: Dict) -> Optional[Dict]:
     return derived_specs().get(spec.get("hz_column") or spec.get("hz_from"))
 
 
-def raw_residual(seg: pd.DataFrame, cfg: Dict, meter: str, sims, density_fn: Optional[DensityFn]) -> TurbineCheck:
-    """实测转速 / 模型转速 − 1（未扣除固有偏差）。建健康基准时用来标定固有偏差。"""
+def raw_residual(seg: pd.DataFrame, cfg: Dict, meter: str, sims, density_fn: Optional[DensityFn],
+                 check_stuck: bool = True) -> TurbineCheck:
+    """实测转速 / 模型转速 − 1（未扣除固有偏差）。建健康基准时用来标定固有偏差。
+    check_stuck=False：seg 是样本的均值（一行），卡死已在取样本时检查过。"""
     tcfg = cfg.get("turbine") or {}
     spec = (tcfg.get("meters") or {}).get(meter)
     if not spec:
@@ -71,7 +73,7 @@ def raw_residual(seg: pd.DataFrame, cfg: Dict, meter: str, sims, density_fn: Opt
     if not mass_col or mass_col not in seg.columns:
         return TurbineCheck(meter, False, f"数据中没有参照用的质量流量（{mass_col}）")
     mass = ck.mean_of(seg[mass_col])
-    if mass is None or mass < 1 or ck.is_stuck(seg[mass_col]):
+    if mass is None or mass < 1 or (check_stuck and ck.is_stuck(seg[mass_col])):
         return TurbineCheck(meter, False, f"参照用的 {mass_col} 读数无效或卡死，无法复核")
     hz = _hz_spec(spec)
     if not hz or meter not in seg.columns:

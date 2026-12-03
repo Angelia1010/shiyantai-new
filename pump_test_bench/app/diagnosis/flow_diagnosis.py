@@ -71,15 +71,44 @@ def _sigma(ctx: FlowContext, key: str, kind: str) -> float:
 def _limits(ctx: FlowContext, kind: str, sigma: float) -> Tuple[float, float]:
     th = ctx.cfg["thresholds"]["faults"].get(kind) or ctx.cfg["thresholds"]["faults"]["flow_change"]
     if (ctx.baseline or {}).get("isolation") or ctx.view.obs_sigma:
-        kw, ka = ctx.view.limit_k
+        kw, ka = ctx.view.specimen_k if kind == hy.FLOW_CHANGE else ctx.view.limit_k
         return max(th["warn"], kw * sigma), max(th["alarm"], ka * sigma)
     return th["warn"], th["alarm"]
 
 
-def _cause_sigma(ctx: FlowContext, cause: iso.Cause, obs: Dict[str, iso.Observation]) -> float:
+def _cause_sigma(ctx: FlowContext, cause: iso.Cause, obs: Dict[str, iso.Observation],
+                 fit: Optional[iso.Fit] = None) -> float:
+    """原因幅值的不确定度：取“该原因直接影响的观测量的离散”与“拟合中该参数的标准误差”中较大的。
+    参照少时（如只有一只流量计、只能靠 P5、P6 与被试件基准判断）标准误差变大，阈值随之放宽，不会把正常波动当成故障。"""
     if cause.kind in (hy.FLOW_CHANGE, hy.REFERENCE):
-        return obs[hy.ANCHOR].sigma
-    return max(obs[k].sigma for k in cause.keys if k in obs)
+        base = obs[hy.ANCHOR].sigma
+    else:
+        base = max(obs[k].sigma for k in cause.keys if k in obs)
+    if fit is None:
+        return base
+    return max(base, _standard_error(fit, list(obs.values()), cause))
+
+
+def _standard_error(fit: iso.Fit, observations: List[iso.Observation], cause: iso.Cause) -> float:
+    """加权最小二乘中该原因（第一个参数）的标准误差。"""
+    keys = [o.key for o in observations]
+    cols = [[o.level for o in observations]]
+    idx = None
+    for c in fit.causes:
+        for j, eff in enumerate(c.effects):
+            if c.id == cause.id and j == 0:
+                idx = len(cols)
+            cols.append([eff.get(k, 0.0) for k in keys])
+    if idx is None:
+        return 0.0
+    X = np.array(cols, dtype=float).T
+    w = np.array([1.0 / max(o.sigma, 1e-9) ** 2 for o in observations])
+    try:
+        cov = np.linalg.pinv(X.T @ (X * w[:, None]))
+    except np.linalg.LinAlgError:
+        return 0.0
+    v = float(cov[idx, idx])
+    return float(np.sqrt(v)) if v > 0 and np.isfinite(v) else 0.0
 
 
 # --------------------------------------------------------------------------- 读数与变点
@@ -150,6 +179,8 @@ def _second_tier(ctx: FlowContext, result: iso.Isolation, obs: List[iso.Observat
     """一级结论怀疑流量计时做涡轮流量计复核，以较低权重并入观测后重新隔离。"""
     tcfg = ctx.cfg.get("turbine") or {}
     weight, trigger = tcfg.get("weight", 0.3), tcfg.get("trigger_probability", 0.05)
+    if ctx.view.turbine_mode == "off":   # 诊断方案中关闭了涡轮流量计复核
+        return result, obs, layout, []
     checks, extra = [], []
     for col in (layout.supply, layout.ret):
         if col not in [x.key for x in obs]:
@@ -160,7 +191,9 @@ def _second_tier(ctx: FlowContext, result: iso.Isolation, obs: List[iso.Observat
         tc = turbine_check.check(current, ctx.cfg, col, ctx.sims, ctx.density_fn, ctx.baseline, ctx.temperature)
         item = {**tc.as_dict(), "label": ctx.label(col), "probability_before": round(before, 3)}
         checks.append(item)
-        if tc.available:
+        if tc.available and ctx.view.turbine_mode == "reference":
+            item["reference_only"] = True      # 仅作参考：显示复核结果，不并入隔离
+        elif tc.available:
             key = hy.turbine_key(col)
             extra.append(iso.Observation(key, tc.residual, tc.sigma / np.sqrt(weight), 0.0))
             layout.turbine[col] = key
@@ -222,7 +255,7 @@ def _explain(ctx: FlowContext, result: iso.Isolation, readings: Dict[str, float]
     findings, faulty = [], {}
     for cause in fit.causes:
         v = fit.magnitude(cause)
-        warn, alarm = _limits(ctx, cause.kind, _cause_sigma(ctx, cause, obs))
+        warn, alarm = _limits(ctx, cause.kind, _cause_sigma(ctx, cause, obs, fit))
         sev = grade(v, warn, alarm)
         if sev == INFO:
             continue
@@ -251,7 +284,7 @@ def _explain(ctx: FlowContext, result: iso.Isolation, readings: Dict[str, float]
                       "alternatives": [{"text": hy.describe_fit(f2, labels), "probability": round(f2.probability, 3)}
                                        for f2 in others],
                       "turbine": [t for t in turbine if t["meter"] in cause.keys]}
-        if reference_only:
+        if reference_only or (cause.kind == hy.FLOW_CHANGE and ctx.view.specimen_mode == REFERENCE):
             f["raw_severity"], f["severity"], f["reference_only"] = sev, NOTICE, True
         findings.append(f)
         if change:

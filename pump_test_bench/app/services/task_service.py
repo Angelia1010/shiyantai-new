@@ -9,7 +9,7 @@
     POST   /tasks                       创建任务 {path, file_name, mode, specimen_id?}
     POST   /tasks/delete                批量删除 {task_ids: [...]}
     GET    /tasks/<id>                  任务详情
-    POST   /tasks/<id>/diagnose         诊断 {density?, models?}（density：当前燃油 20 ℃ 密度；models：本次临时的诊断方案）
+    POST   /tasks/<id>/diagnose         诊断 {density?, scheme?}（density：当前燃油 20 ℃ 密度；scheme：本次临时的诊断方案）
     GET    /tasks/<id>/report           报告（JSON）
     GET    /diagnosis/settings          诊断设置（当前燃油 20 ℃ 密度等）
     PUT    /diagnosis/settings          修改诊断设置 {fuel_density_20?, fuel_note?}
@@ -32,6 +32,8 @@
     POST   /tasks/<id>/feedback         反馈 {verdict: confirmed|false_alarm|healthy, note?}（标记样本，参与学习）
     GET    /adaptive/status             两层模型：台架模型（启用版本、候选版本、历史版本）、各被试件摘要、在台被试件、导入任务
     PUT    /adaptive/current            设置在台被试件 {specimen_id}（实时/自动诊断用）
+    GET    /diagnosis/scheme            诊断方案（生效的方案、可选的模型）
+    PUT    /diagnosis/scheme            保存诊断方案 {bench, specimen, auxiliary}
     POST   /adaptive/specimens          新建被试件 {name, model_code?, serial?, note?, directories?, channel_map?}
     GET    /adaptive/specimens/<id>     被试件详情：样本、覆盖度、模型版本、基准曲线
     PUT    /adaptive/specimens/<id>     修改被试件档案
@@ -160,7 +162,10 @@ def diagnose(task_id: str):
     task = _require_task(task_id)
     data = request.get_json(silent=True) or {}
     models = diag_settings.check_models(data.get("models")) if data.get("models") else None
-    return jsonify(run_task_diagnosis(task, _task_file(task), g.user, density=_density(data), models=models))
+    from pump_test_bench.app.diagnosis import scheme as scheme_mod
+    scheme = scheme_mod.check(data.get("scheme")) if data.get("scheme") else None
+    return jsonify(run_task_diagnosis(task, _task_file(task), g.user, density=_density(data), models=models,
+                                      scheme=scheme))
 
 
 @app.get("/tasks/<task_id>/report")
@@ -207,6 +212,20 @@ def _adaptive(fn, *args):
         raise ApiError(str(exc), 404) from None
     except RuntimeError as exc:
         raise ApiError(str(exc), 409) from None
+
+
+@app.get("/diagnosis/scheme")
+def get_scheme():
+    from pump_test_bench.app.adaptive import service as adaptive
+    return jsonify(adaptive.scheme_options())
+
+
+@app.put("/diagnosis/scheme")
+def put_scheme():
+    from pump_test_bench.app.adaptive import service as adaptive
+    saved = diag_settings.save_settings({"scheme": json_body()})
+    logger.info("用户 %s 修改诊断方案：%s", g.user, saved.get("scheme"))
+    return jsonify(adaptive.scheme_options())
 
 
 @app.get("/adaptive/status")

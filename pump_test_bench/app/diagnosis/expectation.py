@@ -56,6 +56,10 @@ class ModelView:
     notices: List[Dict] = field(default_factory=list)            # 需要写进报告的说明（注意级发现）
     layer: Dict = field(default_factory=dict)                    # 报告中的“被试件与模型”信息
     limit_k: tuple = (4.0, 8.0)   # 阈值 = max(工程阈值, k × 离散) 的 k（预警、异常）
+    specimen_k: tuple = (4.0, 8.0)   # 被试泵判断（出力、温升）的倍数
+    specimen_mode: str = DECISIVE    # 被试泵判断的方式（诊断方案）
+    turbine_mode: str = DECISIVE     # 涡轮流量计复核的方式（诊断方案）
+    thermal: Dict = field(default_factory=dict)   # 油温不稳定时：{drift, trend}（trend +1 升温、−1 降温）
     predict_frame: Optional[Callable[[pd.DataFrame], Dict[str, float]]] = None  # 逐时间箱的预期值（画曲线用）
 
     def get(self, column: str) -> Optional[Expected]:

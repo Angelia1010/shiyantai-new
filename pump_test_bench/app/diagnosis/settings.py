@@ -12,7 +12,7 @@ from shared.config import get_settings
 
 DENSITY_RANGE = (700.0, 900.0)  # kg/m³，航空煤油/柴油的合理范围，超出多半是单位填错
 _lock = threading.Lock()
-DEFAULTS: Dict = {"fuel_density_20": None, "fuel_note": "", "models": {}}
+DEFAULTS: Dict = {"fuel_density_20": None, "fuel_note": "", "models": {}, "scheme": {}}
 MODES = {"decisive": "参与结论", "reference": "仅作参考", "off": "关闭"}
 
 
@@ -51,6 +51,9 @@ def save_settings(data: Dict) -> Dict:
         current["fuel_note"] = str(data["fuel_note"] or "")[:200]
     if "models" in data:
         current["models"] = check_models(data["models"])
+    if "scheme" in data:
+        from pump_test_bench.app.diagnosis import scheme
+        current["scheme"] = scheme.merge(scheme.saved() if current.get("scheme") else {}, scheme.check(data["scheme"]))
     path = settings_path()
     with _lock:
         path.parent.mkdir(parents=True, exist_ok=True)

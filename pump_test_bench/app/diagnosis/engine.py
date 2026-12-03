@@ -139,6 +139,28 @@ def _missing_notice(missing: List[str]) -> List[Dict]:
                     "signals", "诊断信号")]
 
 
+def _drop_dead(df: pd.DataFrame, signals: SignalSet, layered) -> tuple:
+    """整个文件都没有读数的诊断信号（如新被试件的数据中“供油流量1-2”全为 0）不参与诊断。
+    例外：该被试件以前的数据中一直有这个信号（layered.equipped），这次全程没有 → 仍参与（单信号自检会报出信号中断）。
+    所有流量计都没有读数时不剔除（按“没有流量”处理）。"""
+    from pump_test_bench.app.adaptive.samples import has_readings
+    dead = [s for s in signals if not has_readings(df, s.column, s.kind)]
+    if not dead:
+        return signals, []
+    flows = [s for s in signals if s.kind == "flow"]
+    if flows and all(s in dead for s in flows):
+        return signals, []
+    equipped = getattr(layered, "equipped", None)
+    drop = [s for s in dead if equipped is None or s.column not in equipped]
+    if not drop:
+        return signals, []
+    why = "该被试件的数据中没有这个信号" if equipped is not None else "数据中没有这个信号"
+    note = finding("signals", NOTICE, "诊断信号没有读数",
+                   f"{'、'.join(s.column for s in drop)} 整个文件都没有读数（{why}），本次不参与诊断；"
+                   "相关的判断只用其余诊断信号", "signals", "诊断信号")
+    return SignalSet([s for s in signals if s not in drop]), [note]
+
+
 def _condition(status: Dict, signals: SignalSet, flow: Optional[float]) -> Dict:
     cond = {}
 
@@ -167,12 +189,16 @@ def _condition(status: Dict, signals: SignalSet, flow: Optional[float]) -> Dict:
 
 def analyze(df: pd.DataFrame, cfg: Dict, baseline: Optional[Dict] = None,
             fuel_density_20: Optional[float] = None, sims: Optional[List] = None,
-            profile: Optional[Dict] = None, layered=None) -> Dict:
+            profile: Optional[Dict] = None, layered=None, unavailable: Optional[str] = None,
+            compare: Optional[List] = None) -> Dict:
     """fuel_density_20：当前燃油 20 ℃ 密度（kg/m³，涡轮流量计二级诊断用）。
     sims：[(模型配置, 仿真基准表), ...]；profile：诊断方案 {模型 id: {mode}}。
-    layered：两层模型（adaptive.view.Layered）；给出时用它的预期值，否则用单一仿真模型（bench.json 的 model）。"""
+    layered：数据试验台模型 + 被试泵参照（adaptive.view.Layered）；给出时用它的预期值，否则用单一模型（cfg 的 model.id）。
+    unavailable：诊断方案指定的试验台模型本次不可用的原因（这时不做模型比较）。
+    compare：[(名称, 构建函数)]，仅作参考的对比模型（报告中并排显示预期值，不影响结论）。"""
     all_signals = SignalSet.from_config(cfg)
     signals = all_signals.present(df.columns)
+    signals, dead_notes = _drop_dead(df, signals, layered)
     if not any(signals.get(k) for k in (SUPPLY_FLOW, RETURN_FLOW)):
         flows = "、".join(c for c in (all_signals.column(SUPPLY_FLOW), all_signals.column(RETURN_FLOW)) if c)
         raise ValueError(f"文件中没有诊断用的流量计列（{flows}），请确认数据文件，"
@@ -185,16 +211,18 @@ def analyze(df: pd.DataFrame, cfg: Dict, baseline: Optional[Dict] = None,
     # 没有流量（停机）时读数不变是正常的，只检查量程
     status, findings = check_signals(df, seg, seg_t, segment.duration, signals, cfg, baseline, level,
                                      only=None if active else ("range",))
-    findings += _missing_notice(missing)
+    findings += _missing_notice(missing) + dead_notes
     temp_col = signals.column(SUPPLY_TEMPERATURE)
     temperature = status[temp_col].mean if temp_col and status[temp_col].usable else None
     density_fn = _density_fn(cfg, baseline, fuel_density_20)
     unusable = {c for c, st in status.items() if not st.usable}
     if not active:
         view = ModelView(False)
+    elif unavailable:
+        view = ModelView(False, "none", "试验台模型", notes=[unavailable])
     elif layered is not None:
         from pump_test_bench.app.adaptive.view import model_view as layered_view
-        view = layered_view(seg, cfg, signals, unusable, profile, layered)
+        view = layered_view(seg, cfg, signals, unusable, layered)
     else:
         view = model_view(seg, cfg, sims, profile, density_fn, unusable, signals.column(SUPPLY_FLOW))
 
@@ -207,12 +235,25 @@ def analyze(df: pd.DataFrame, cfg: Dict, baseline: Optional[Dict] = None,
         loop = flow.loop
         findings += flow.findings
         findings += section_checks.supply_section(signals, status, view, cfg, True)
-        findings += section_checks.temperature_rise(signals, status, view, cfg, True, seg)
-        findings += section_checks.temperature_pairs(signals, status, cfg, seg)
+        findings += section_checks.temperature_rise(signals, status, view, cfg, True)
     findings += _model_notices(view, active)
     findings += view.notices
     findings += _segment_notice(segment, active)
     models = _model_report(view, status, cfg, loop) if active else []
+    if active and compare:
+        for title, build in compare:
+            try:
+                v = build(seg, cfg, signals, unusable, density_fn)
+            except Exception:
+                logger.warning("对比模型 %s 计算失败", title, exc_info=True)
+                continue
+            if v is None:
+                continue
+            rep = _model_report(v, status, cfg, {})[0]
+            rep.update(mode="reference", name=f"对比：{title}")
+            if not v.available:
+                rep["notes"] = rep.get("notes") or ["本次不可用"]
+            models.append(rep)
     try:
         curves = series.build(df, t, segment, signals, status, view, cfg, sims, density_fn, findings,
                               models[0]["rows"] if models else [], loop.get("isolation"),
@@ -376,32 +417,122 @@ def load_sims() -> List:
     return out
 
 
+def _with_model(cfg: Dict, model_id: str) -> Dict:
+    out = dict(cfg)
+    out["model"] = {**(cfg.get("model") or {}), "id": model_id}
+    return out
+
+
+def _compare_builders(cfg: Dict, df: pd.DataFrame, sch: Dict, sims, layered, profile, specimen, task_path,
+                      file_name, mode) -> List:
+    """诊断方案中“仅作参考”的对比模型 → [(名称, 构建函数)]。和参与结论的模型相同的不重复。"""
+    from pump_test_bench.app.adaptive import learning
+    from pump_test_bench.app.adaptive.view import model_view as layered_view
+    from pump_test_bench.app.diagnosis import scheme as scheme_mod
+    names = {m["id"]: m.get("name", m["id"]) for m, _ in sims or []}
+    out = []
+    main_bench = "data" if layered is not None else f"sim:{(cfg.get('model') or {}).get('id')}"
+    main_spec = (layered.ref.kind if layered and layered.ref else None)
+    for choice in (sch.get("bench") or {}).get("compare") or []:
+        if choice == main_bench:
+            continue
+        if choice.startswith("sim:"):
+            mid = choice[4:]
+            c_cfg = _with_model(cfg, mid)
+            out.append((names.get(mid, mid), lambda seg, cf, sg, un, dfn, c_cfg=c_cfg, mid=mid:
+                        model_view(seg, c_cfg, sims, {mid: {"mode": "reference"}}, dfn, un, sg.column(SUPPLY_FLOW))))
+        elif choice == "data":
+            alt = learning.plan(cfg, df, scheme_mod.merge(sch, {"bench": {"model": "data"}}), sims, specimen,
+                                task_path, file_name, mode)
+            if alt["kind"] == "layered":
+                out.append(("试验台模型（数据）", lambda seg, cf, sg, un, dfn, L=alt["layered"]:
+                            layered_view(seg, cf, sg, un, L)))
+    if layered is not None:
+        for choice in (sch.get("specimen") or {}).get("compare") or []:
+            if choice == "data" and main_spec == "data":
+                continue
+            alt = learning.plan(cfg, df, scheme_mod.merge(sch, {"specimen": {"model": choice, "mode": "decisive"}}),
+                                sims, specimen, task_path, file_name, mode)
+            if alt["kind"] != "layered" or alt["layered"].ref is None:
+                continue
+            L = alt["layered"]
+            if layered.ref is not None and L.ref.label == layered.ref.label:
+                continue
+            out.append((f"被试泵参照：{L.ref.label}", lambda seg, cf, sg, un, dfn, L=L: layered_view(seg, cf, sg, un, L)))
+    return out
+
+
+def _models_used(analysis: Dict, sch: Dict, sims, unavailable: Optional[str], compare: List) -> List[Dict]:
+    """报告中“本次使用的模型”：每组用了哪个模型、怎样参与结论；没判断的写明原因。"""
+    MODE = {"decisive": "参与结论", "reference": "仅作参考", "off": "关闭"}
+    view = analysis.get("view")
+    out = []
+    if unavailable:
+        out.append({"group": "试验台模型", "model": "—", "mode": "未判断", "note": unavailable})
+    elif view is not None and view.model_id == "bench_data":
+        layer = view.layer or {}
+        out.append({"group": "试验台模型", "model": f"数据试验台模型 v{(layer.get('bench') or {}).get('version')}",
+                    "mode": MODE.get(view.mode, view.mode), "note": "；".join(view.notes)})
+        ref = layer.get("reference")
+        anchor = (layer.get("flow_reference") or {}).get("anchor")
+        if ref and anchor == "specimen":
+            out.append({"group": "被试泵判断", "model": ref["label"], "mode": MODE.get(view.specimen_mode, ""),
+                        "note": ""})
+        else:
+            why = layer.get("reference_note") or ("被试件还在学习中" if (layer.get("specimen") or {}).get("state") == "learning"
+                                                   else "没有被试泵参照" if not ref else "工况超出参照的范围")
+            out.append({"group": "被试泵判断", "model": ref["label"] if ref else "—", "mode": "未判断", "note": why})
+    elif view is not None:
+        out.append({"group": "试验台模型", "model": f"单一模型：{view.name or view.model_id}",
+                    "mode": MODE.get(view.mode, view.mode), "note": "；".join(view.notes)})
+        out.append({"group": "被试泵判断", "model": f"单一模型：{view.name or view.model_id}",
+                    "mode": MODE.get(view.mode, view.mode), "note": "由单一模型给出"})
+    turbine = (sch.get("auxiliary") or {}).get("turbine", "decisive")
+    out.append({"group": "辅助检查", "model": "涡轮流量计复核", "mode": MODE.get(turbine, turbine),
+                "note": "一级结论怀疑流量计时才做"})
+    for title, _ in compare:
+        out.append({"group": "对比", "model": title, "mode": "仅作参考", "note": ""})
+    return out
+
+
 def diagnose_frame(df: pd.DataFrame, density: Optional[float] = None, baseline: Optional[Dict] = None,
                    cfg: Optional[Dict] = None, sims="auto", profile: Optional[Dict] = None,
                    specimen: Optional[str] = None, task_path: Optional[str] = None, file_name: Optional[str] = None,
-                   mode: Optional[str] = None, adaptive: bool = True) -> Dict:
-    """sims："auto" 用所有有基准表的模型，None 不做模型对比；profile：诊断方案，不传用保存的方案。
-    specimen / task_path / file_name / mode：确定被试件（见 adaptive/identify.py）；
-    adaptive=False 或还没有台架模型时用原来的单一仿真模型。"""
+                   mode: Optional[str] = None, adaptive: bool = True, scheme: Optional[Dict] = None) -> Dict:
+    """sims："auto" 用所有有结果的仿真模型，None 不做模型比较；profile：单一模型的诊断方式（仿真模型页，旧版）。
+    scheme：本次临时调整的诊断方案（diagnosis/scheme.py，只覆盖给出的项），不传用保存的方案。
+    specimen / task_path / file_name / mode：确定被试件（见 adaptive/identify.py）。"""
+    from pump_test_bench.app.diagnosis import scheme as scheme_mod
     from pump_test_bench.app.diagnosis.settings import profile as current_profile
     cfg = cfg or load_config()
     if sims == "auto":
         sims = load_sims()
     if profile is None and (sims or adaptive):
         profile = current_profile()
-    layered = None
+    sch = scheme_mod.effective(scheme)
+    layered, unavailable, compare = None, None, []
     if adaptive and sims is not None:
-        from pump_test_bench.app.adaptive.learning import context
+        from pump_test_bench.app.adaptive import learning
         try:
-            ctx = context(cfg, df, specimen, task_path, file_name, mode)
+            pl = learning.plan(cfg, df, sch, sims, specimen, task_path, file_name, mode)
         except ValueError:
             raise
         except Exception:
-            logger.warning("两层模型加载失败，本次用单一仿真模型", exc_info=True)
-            ctx = None
-        if ctx is not None:
-            layered, cfg = ctx
-    analysis = analyze(df, cfg, baseline, density, sims, profile, layered)
+            logger.warning("诊断方案中的模型加载失败，本次用单一仿真模型", exc_info=True)
+            pl = {"kind": "single", "model_id": (cfg.get("model") or {}).get("id", "bench")}
+        if pl["kind"] == "layered":
+            layered = pl["layered"]
+            health = layered.bench.get("health")
+            if health:   # 健康基准随试验台模型：覆盖基准文件中的同名项（噪声、密度、涡轮流量计偏差）
+                baseline = {**(baseline or {}), **health}
+        elif pl["kind"] == "unavailable":
+            unavailable = pl["note"]
+        else:
+            cfg = _with_model(cfg, pl["model_id"])
+            profile = {**(profile or {}), pl["model_id"]: {**(profile or {}).get(pl["model_id"], {}),
+                                                           "mode": sch["bench"].get("mode", "decisive")}}
+        compare = _compare_builders(cfg, df, sch, sims, layered, profile, specimen, task_path, file_name, mode)
+    analysis = analyze(df, cfg, baseline, density, sims, profile, layered, unavailable, compare)
     # 扩展插件（diagnosis/plugins.py）：分析器的发现参与结论；推理器（如大模型智能体）在结论后给出独立意见
     from pump_test_bench.app.diagnosis import plugins
     seg = analysis["segment"]
@@ -410,6 +541,8 @@ def diagnose_frame(df: pd.DataFrame, density: Optional[float] = None, baseline: 
     analysis["findings"].extend(plugins.run_analyzers(ctx))
     body = build_report_body(analysis, baseline)
     body["profile"] = profile or {}
+    body["scheme"] = sch
+    body["models_used"] = _models_used(analysis, sch, sims, unavailable, compare)
     reviews = plugins.run_reasoners(body, ctx)
     if reviews:
         body["reviews"] = reviews
@@ -417,10 +550,10 @@ def diagnose_frame(df: pd.DataFrame, density: Optional[float] = None, baseline: 
 
 
 def diagnose_file(path: Path, density: Optional[float] = None, models: Optional[Dict] = None,
-                  specimen: Optional[str] = None) -> Dict:
+                  specimen: Optional[str] = None, scheme: Optional[Dict] = None) -> Dict:
     """models：本次诊断临时调整的诊断方案（只覆盖给出的模型）。"""
     from pump_test_bench.app.diagnosis.baseline import load_baseline  # 避免循环导入
     from pump_test_bench.app.diagnosis.settings import profile as current_profile
     _, df = read_table(path)
     return diagnose_frame(df, density, load_baseline(), profile=current_profile(models), specimen=specimen,
-                          task_path=str(path.parent), file_name=path.name)
+                          task_path=str(path.parent), file_name=path.name, scheme=scheme)

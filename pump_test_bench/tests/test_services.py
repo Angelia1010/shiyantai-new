@@ -217,7 +217,7 @@ def test_diagnosis_settings(task_client, token):
     r = task_client.put("/diagnosis/settings", headers=auth(token), json={"fuel_density_20": 0.79})
     assert r.status_code == 400  # 单位填成 g/cm³
     r = task_client.put("/diagnosis/settings", headers=auth(token), json={"fuel_density_20": 801.5, "fuel_note": "批次 A"})
-    assert r.get_json() == {"fuel_density_20": 801.5, "fuel_note": "批次 A", "models": {}}
+    assert r.get_json() == {"fuel_density_20": 801.5, "fuel_note": "批次 A", "models": {}, "scheme": {}}
     assert task_client.get("/diagnosis/settings", headers=auth(token)).get_json()["fuel_density_20"] == 801.5
 
 

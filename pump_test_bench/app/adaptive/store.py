@@ -34,7 +34,8 @@ CREATE TABLE IF NOT EXISTS specimens (
     created_at   INTEGER NOT NULL,
     updated_at   INTEGER NOT NULL,
     reset_at     INTEGER NOT NULL DEFAULT 0,
-    active_model INTEGER
+    active_model INTEGER,
+    sim_model    TEXT
 );
 CREATE TABLE IF NOT EXISTS adaptive_samples (
     id           INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -158,6 +159,9 @@ def _initialized(path: Path) -> bool:
 
 def init_schema(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA)
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(specimens)").fetchall()}
+    if "sim_model" not in cols:   # 旧数据库：被试件档案增加“仿真模型”（作为被试泵参照）
+        conn.execute("ALTER TABLE specimens ADD COLUMN sim_model TEXT")
     _seed(conn)
 
 
@@ -265,7 +269,8 @@ def create_specimen(specimen_id: str, name: str, model_code: str = "", serial: s
 
 
 def update_specimen(specimen_id: str, **fields) -> Dict:
-    allowed = {"name", "model_code", "serial", "note", "directories", "channel_map", "state", "reset_at", "active_model"}
+    allowed = {"name", "model_code", "serial", "note", "directories", "channel_map", "state", "reset_at", "active_model",
+               "sim_model"}
     sets, params = [], []
     for k, v in fields.items():
         if k not in allowed:

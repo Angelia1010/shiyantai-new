@@ -1,7 +1,7 @@
 """两层模型的建立与计算。
 
-实际流量参照 Q：所有有效流量计（含不参与诊断的辅助流量计、齿轮流量计）扣除各自固有偏差后的中位数。
-多只表互为冗余，一只表坏了不影响中位数。
+实际流量参照 Q：两只诊断流量计（供油流量1-2、回油流量1-2，9 个诊断信号中的）扣除各自固有偏差后的均值；
+某个被试件的数据中只有一只有读数时就用这一只。两只表的固有偏差只能确定“相差多少”，按各占一半记。
 
 台架模型（与被试件无关）：
 - 各流量计固有偏差：读数/Q − 1 = f(ln Q, 油温)；
@@ -123,8 +123,9 @@ def build_bench(samples: List[Dict], acfg: Dict) -> Tuple[Optional[Dict], List[s
     meters: Dict[str, Dict] = {}
     for _ in range(3):
         meters = {}
-        for col in acfg["flow_columns"]:
-            idx = [i for i, s in enumerate(samples) if col in s["flows"] and s["values"].get(col)]
+        for col in sorted({c for s in samples for c in s["flows"]}):
+            # 只有两只表都有读数的样本能说明两只表之间差多少
+            idx = [i for i, s in enumerate(samples) if col in s["flows"] and len(s["flows"]) >= 2 and s["values"].get(col)]
             if len(idx) < bcfg["min_samples"]:
                 continue
             y = np.array([samples[i]["values"][col] / Q[i] - 1 for i in idx])

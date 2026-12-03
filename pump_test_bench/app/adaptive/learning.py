@@ -19,10 +19,9 @@ from typing import Callable, Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 
-from pump_test_bench.app.adaptive import identify as idf, models as md, samples as sm, store
-from pump_test_bench.app.adaptive.channels import resolve
+from pump_test_bench.app.adaptive import identify as idf, models as md, regression as rg, samples as sm, store
 from pump_test_bench.app.adaptive.config import load_adaptive_config
-from pump_test_bench.app.adaptive.view import Layered
+from pump_test_bench.app.adaptive.view import Layered, SpecimenRef
 
 logger = logging.getLogger(__name__)
 _cache_lock = threading.Lock()
@@ -103,40 +102,143 @@ def _bench() -> Optional[Dict]:
     return store.active_model("bench")
 
 
-def context(cfg: Dict, df: pd.DataFrame, explicit: Optional[str] = None, task_path: Optional[str] = None,
-            file_name: Optional[str] = None, mode: Optional[str] = None) -> Optional[Tuple[Layered, Dict]]:
-    """返回 (Layered, 通道切换后的诊断配置)；还没有台架模型时返回 None（沿用原来的单一仿真模型）。"""
+def _equipped(samples: List[Dict]) -> Optional[set]:
+    """该被试件的数据中有读数的诊断信号（一半以上的样本有读数）。没有样本时返回 None（未知）。"""
+    lists = [s["signals"] for s in samples if isinstance(s.get("signals"), list)]
+    if not lists:
+        return None
+    counts: Dict[str, int] = {}
+    for cols in lists:
+        for c in cols:
+            counts[c] = counts.get(c, 0) + 1
+    return {c for c, n in counts.items() if n * 2 >= len(lists)}
+
+
+def _data_ref(sp: Dict, row: Dict) -> SpecimenRef:
+    m = row["model"]
+    rise = (lambda n, t, p: md.specimen_rise(m, n, t, p)) if (m.get("rise") and m.get("rise_enabled")) else None
+    return SpecimenRef(
+        kind="data", label=f"数据基准 v{row['version']}",
+        flow=lambda seg, n, t, p: md.specimen_flow(m, n, t, p), sigma=rg.noise(m["flow"]),
+        outside=lambda n, t, p: md.specimen_outside(m, n, t, p), rise=rise,
+        rise_sigma=rg.noise(m["rise"]) if rise else 0.0,
+        meta={"id": row["id"], "version": row["version"], "created": m.get("created")})
+
+
+def sim_flow_fn(mcfg: Dict, table: Dict, cfg: Dict) -> Optional[Callable[[pd.DataFrame], Optional[float]]]:
+    """仿真模型（AMESim、数据拟合的系统模型等）按数据段的工况给出流量的函数；模型没有流量输出时返回 None。"""
+    from pump_test_bench.app.simulation.condition import condition_of
+    from pump_test_bench.app.simulation.table import predict
+    flows = sm.flow_columns(cfg)
+    out = next((o["name"] for col in reversed(flows) for o in mcfg["outputs"] if col in o["columns"]), None)
+    if out is None:
+        return None
+
+    def fn(frame: pd.DataFrame) -> Optional[float]:
+        cond, _ = condition_of(frame, mcfg, None)
+        if len(cond) < len(table["inputs"]):
+            return None
+        pred, _ = predict(table, cond)
+        v = pred.get(out)
+        return float(v) if v is not None and np.isfinite(v) and v > 0 else None
+    return fn
+
+
+def _sim_ref(sp: Optional[Dict], mcfg: Dict, table: Dict, cfg: Dict, bench: Dict, acfg: Dict,
+             samples: List[Dict]) -> Optional[SpecimenRef]:
+    """仿真模型作为被试泵参照：用该被试件的健康样本标定（仿真与实测的固定比例偏差，向 0 收缩），
+    离散取标定残差（逐个留出）；还没有样本时不标定，离散取 2%。"""
+    fn = sim_flow_fn(mcfg, table, cfg)
+    if fn is None:
+        return None
+    r = []
+    for s in samples:
+        q = md.flow_reference(s["values"], s["flows"], s.get("temperature"), bench["meters"])
+        qs = fn(pd.DataFrame([s["values"]]))
+        if q and qs:
+            r.append(math.log(q / qs))
+    k = len(r)
+    shrink = acfg["specimen"]["offset_shrink"]
+    offset = float(np.median(r)) * k / (k + shrink) if k else 0.0
+    sigma = 0.02
+    if k >= 4:
+        arr = np.asarray(r)
+        sigma = max(rg.robust_rms(np.asarray([arr[i] - float(np.median(np.delete(arr, i))) for i in range(k)])), 0.005)
+    label = f"{mcfg.get('name', mcfg['id'])}（" + (f"用 {k} 条健康样本标定" if k else "未标定") + "）"
+    return SpecimenRef(kind="sim", label=label, flow=lambda seg, n, t, p: (fn(seg) or 0) * math.exp(offset) or None,
+                       sigma=sigma, meta={"id": mcfg["id"], "calibrated": k, "offset": offset})
+
+
+def plan(cfg: Dict, df: pd.DataFrame, sch: Dict, sims: Optional[List] = None, explicit: Optional[str] = None,
+         task_path: Optional[str] = None, file_name: Optional[str] = None, mode: Optional[str] = None) -> Dict:
+    """按诊断方案确定本次用哪些模型。返回：
+    {"kind": "layered", "layered": Layered}                    数据试验台模型 + 被试泵参照；
+    {"kind": "single", "model_id": id, "note": ...}            单一模型（仿真模型页的系统模型，如上一版的标准台系统模型）；
+    {"kind": "unavailable", "note": ...}                       指定的试验台模型本次不可用。"""
     acfg = load_adaptive_config()
     rev = store.revision()
     bench_row = _cached(("bench", rev), _bench)
+    sims = list(sims or [])
+    names = {m["id"]: m.get("name", m["id"]) for m, _ in sims}
+    choice = (sch.get("bench") or {}).get("model", "auto")
+    if choice.startswith("sim:"):
+        mid = choice[4:]
+        if mid in names:
+            return {"kind": "single", "model_id": mid}
+        return {"kind": "unavailable", "note": f"诊断方案指定的试验台模型“{mid}”没有可用的结果（未建立或配置改过未重建）"}
     if not bench_row:
-        return None
+        if choice == "data":
+            return {"kind": "unavailable", "note": "诊断方案指定了数据试验台模型，但还没有建立（导入正常数据后自动建立）"}
+        return {"kind": "single", "model_id": (cfg.get("model") or {}).get("id", "bench")}
     ident = idf.identify(acfg, df, explicit, task_path, file_name, mode)
     sp = ident["specimen"]
-    resolved, notes, _ = resolve(df, cfg, acfg, (sp or {}).get("channel_map"))
+    bench = bench_row["model"]
     spec_row = None
-    offsets: Dict = {}
     learning: Dict = {}
+    train: List[Dict] = []
     if sp:
         if sp["state"] == "ready" and sp.get("active_model"):
             spec_row = _cached(("model", rev, sp["active_model"]), lambda: store.get_model(sp["active_model"]))
-            train = _cached(("samples", rev, sp["id"], tuple(spec_row["model"].get("sample_ids") or [])),
-                            lambda: [s for s in store.list_samples(sp["id"])
-                                     if s["id"] in set(spec_row["model"].get("sample_ids") or [])])
+            ids = set(spec_row["model"].get("sample_ids") or [])
+            train = _cached(("samples", rev, sp["id"], spec_row["id"]),
+                            lambda: [s for s in store.list_samples(sp["id"]) if s["id"] in ids])
         else:
             train = _cached(("trainable", rev, sp["id"]), lambda: specimen_samples(sp))
             learning = coverage(train, acfg)
-        offsets = _cached(("offsets", rev, sp["id"], bench_row["id"], spec_row["id"] if spec_row else None),
-                          lambda: md.specimen_offsets(train, bench_row["model"], acfg))
-    L = Layered(acfg=acfg, bench=bench_row["model"],
-                bench_meta={"id": bench_row["id"], "version": bench_row["version"],
-                            "created": bench_row["model"].get("created")},
-                specimen=sp, spec_model=spec_row["model"] if spec_row else None,
-                spec_meta=({"id": spec_row["id"], "version": spec_row["version"],
-                            "created": spec_row["model"].get("created")} if spec_row else None),
-                offsets=offsets, identification={k: ident[k] for k in ("source", "text", "directory")},
-                channels=notes, learning=learning)
-    return L, resolved
+    offsets = _cached(("offsets", rev, (sp or {}).get("id"), bench_row["id"], spec_row["id"] if spec_row else None),
+                      lambda: md.specimen_offsets(train, bench, acfg)) if train else {}
+    spec = sch.get("specimen") or {}
+    want = spec.get("model", "auto")
+    ref, note = None, ""
+    if spec.get("mode") == "off" or want == "none":
+        note = "诊断方案中不判断被试泵（出力、温升）"
+    else:
+        data_ref = _data_ref(sp, spec_row) if spec_row else None
+
+        def sim_ref(mid: str):
+            m = next(((mc, tb) for mc, tb in sims if mc["id"] == mid), None)
+            if not m:
+                return None, f"诊断方案指定的被试泵参照“{mid}”没有可用的结果（未建立、服务未开或配置改过未重建）"
+            r = _cached(("simref", rev, (sp or {}).get("id"), mid, m[1].get("created")),
+                        lambda: _sim_ref(sp, m[0], m[1], cfg, bench, acfg, train))
+            return (r, "") if r else (None, f"仿真模型“{names.get(mid, mid)}”没有流量输出，不能作为被试泵参照")
+
+        if want == "data":
+            ref = data_ref
+            if ref is None and not (sp and sp["state"] == "learning"):
+                note = "诊断方案指定用被试件的数据基准，但" + ("没有识别到被试件" if not sp else "它还没有数据基准")
+        elif want.startswith("sim:"):
+            ref, note = sim_ref(want[4:])
+        else:   # auto：数据基准 → 被试件档案中指定的仿真模型 → 不判断
+            ref = data_ref
+            if ref is None and sp and sp.get("sim_model"):
+                ref, _ = sim_ref(sp["sim_model"])
+    L = Layered(acfg=acfg, bench=bench,
+                bench_meta={"id": bench_row["id"], "version": bench_row["version"], "created": bench.get("created")},
+                specimen=sp, ref=ref, ref_note=note, offsets=offsets,
+                identification={k: ident[k] for k in ("source", "text", "directory")},
+                learning=learning, equipped=_equipped(train) if sp else None, scheme=sch)
+    return {"kind": "layered", "layered": L}
 
 
 # --------------------------------------------------------------------------- 写入：建档、入库、建模
@@ -193,8 +295,7 @@ def ingest(df: pd.DataFrame, cfg: Dict, specimen_id: Optional[str], file: str, t
     sp = store.get_specimen(specimen_id)
     if not sp:
         return {"samples": [], "events": []}
-    resolved, _, _ = resolve(df, cfg, acfg, sp.get("channel_map"))
-    found = sm.extract(df, acfg, resolved, setpoints(cfg))
+    found = sm.extract(df, acfg, cfg, setpoints(cfg))
     health, excluded_cols = health_of(result, body)
     out = []
     for s in found:
@@ -369,13 +470,93 @@ def compare_bench(new: Dict, old: Dict, samples: List[Dict]) -> Dict:
     return {"outputs": out, "flow_range_old": old["ranges"]["flow"], "flow_range_new": new["ranges"]["flow"]}
 
 
+def compute_health(samples: List[Dict], bench: Dict) -> Dict:
+    """健康基准（随试验台模型一起建立、一起版本管理）：
+    - signals：各诊断信号的短时波动（噪声检查的基准）；
+    - density：密度-温度关系（健康时 质量流量 ÷ 实际流量 = 密度），涡轮流量计复核用；
+    - turbine：涡轮流量计模型对各流量计的固有偏差（随工况）。
+    结构与原来的健康基准文件（diagnosis/baseline.py）相同，诊断时覆盖其中的同名项。"""
+    from datetime import datetime
+    from pump_test_bench.app.diagnosis import turbine_check
+    from pump_test_bench.app.diagnosis.baseline import MIN_FILES, _fit
+    from pump_test_bench.app.diagnosis.config import load_config
+    from pump_test_bench.app.diagnosis.engine import load_sims
+    from pump_test_bench.app.diagnosis.fuel import density
+    cfg = load_config()
+    rows = []
+    for s in samples:
+        q = md.flow_reference(s["values"], s["flows"], s.get("temperature"), bench["meters"])
+        if q and s.get("temperature") is not None:
+            rows.append((s, q, s["temperature"]))
+    if not rows:
+        return {}
+    flows, temps = [r[1] for r in rows], [r[2] for r in rows]
+    ranges = {"flow": [min(flows), max(flows)], "temperature": [min(temps), max(temps)]}
+    cv: Dict[str, List[float]] = {}
+    for s, _, _ in rows:
+        for col, v in (s.get("cv") or {}).items():
+            cv.setdefault(col, []).append(v)
+    health: Dict = {"version": 3, "created": datetime.now().strftime("%Y-%m-%d %H:%M"),
+                    "source": f"试验台模型（{len(rows)} 条健康样本）", "files": len(rows), "ranges": ranges,
+                    "signals": {c: {"cv": float(np.median(v))} for c, v in cv.items() if len(v) >= 3}}
+    mass_col = (cfg.get("turbine") or {}).get("mass_column")
+    pts = [(t, s["values"][mass_col] / q * 1000.0) for s, q, t in rows
+           if s.get("mass_ok") and s["values"].get(mass_col)]
+    if len(pts) >= MIN_FILES:
+        t = np.array([p[0] for p in pts])
+        rho = np.array([p[1] for p in pts])
+        if np.ptp(t) >= 5:
+            slope, intercept = np.polyfit(t - 15, rho, 1)
+        else:
+            slope = cfg["fuel"]["slope"]
+            intercept = float(np.mean(rho - slope * (t - 15)))
+        resid = rho - (intercept + slope * (t - 15))
+        health["density"] = {"rho15": float(intercept), "slope": float(slope), "resid_std": float(np.std(resid)),
+                             "t_min": float(t.min()), "t_max": float(t.max())}
+    density_fn = lambda temp: density(cfg, health, temp, None)[0]  # noqa: E731
+    sims = load_sims()
+    turbine = {}
+    for meter in (cfg.get("turbine") or {}).get("meters") or {}:
+        tp = []
+        for s, q, t in rows:
+            if not s.get("mass_ok") or meter not in s["flows"]:
+                continue
+            tc = turbine_check.raw_residual(pd.DataFrame([s["values"]]), cfg, meter, sims, density_fn, check_stuck=False)
+            if tc.available:
+                tp.append((tc.raw, s["values"][meter], t))
+        if len(tp) >= MIN_FILES:
+            turbine[meter] = _fit(tp, ranges)
+    if turbine:
+        health["turbine"] = turbine
+    return health
+
+
+def health_summary(health: Dict) -> Dict:
+    if not health:
+        return {}
+    out = {"samples": health.get("files"),
+           "signals": [{"column": c, "cv": v["cv"]} for c, v in (health.get("signals") or {}).items()]}
+    if health.get("density"):
+        d = health["density"]
+        out["density"] = {"rho20": d["rho15"] + d["slope"] * 5, "slope": d["slope"], "resid_std": d["resid_std"]}
+    out["turbine"] = [{"meter": m, "bias": f["coef"][0], "std": f["std"], "n": f["n"]}
+                      for m, f in (health.get("turbine") or {}).items()]
+    return out
+
+
 def build_bench_model(trigger: str = "manual") -> Tuple[Optional[Dict], List[str]]:
     acfg = load_adaptive_config()
     samples = _bench_samples()
     model, notes = md.build_bench(samples, acfg)
     if model is None:
         return None, notes
+    try:
+        model["health"] = compute_health(samples, model)
+    except Exception:
+        logger.exception("健康基准计算失败（诊断时沿用健康基准文件）")
+        model["health"] = {}
     summary = md.bench_summary(model)
+    summary["health"] = health_summary(model["health"])
     active = store.active_model("bench")
     if active:
         summary["comparison"] = compare_bench(model, active["model"], samples)
