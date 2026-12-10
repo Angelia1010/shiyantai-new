@@ -76,7 +76,7 @@
           </el-col>
         </el-row>
         <el-row :gutter="20">
-          <el-col :span="16">
+          <el-col :span="24">
             <el-form-item label="被试件">
               <el-select v-model="localConfig.specimenId" clearable filterable placeholder="自动识别（按数据目录；实时模式按在台被试件）" style="width: 100%">
                 <el-option v-for="s in specimens" :key="s.id" :label="s.name" :value="s.id">
@@ -85,12 +85,6 @@
                 </el-option>
               </el-select>
             </el-form-item>
-          </el-col>
-          <el-col :span="8">
-            <div class="specimen-tip">
-              被试件学习中时只按试验台模型诊断；
-              <el-button type="text" style="padding: 0" @click="$router.push('/specimens')">被试件与模型</el-button>
-            </div>
           </el-col>
         </el-row>
         <div class="form-tip">
@@ -105,20 +99,21 @@
     </el-card>
 
     <el-card shadow="never" class="sub-card">
-      <div slot="header">
-        <span>本次诊断使用的模型</span>
-        <el-button type="text" style="float: right; padding: 0" @click="$router.push('/specimens?tab=scheme')">保存的诊断方案</el-button>
+      <div slot="header" class="scheme-head">
+        <span>诊断方案</span>
+        <el-tag v-if="schemeOptions" size="mini" :type="schemeChanged ? 'warning' : 'info'">{{ schemeChanged ? '未保存' : '已保存' }}</el-tag>
+        <span class="scheme-actions">
+          <el-button size="mini" :disabled="!schemeOptions" @click="resetScheme">恢复默认</el-button>
+          <el-button size="mini" type="primary" :disabled="!schemeOptions || !schemeChanged" :loading="savingScheme" @click="onSaveScheme">保存方案</el-button>
+        </span>
       </div>
       <div class="sim-info">
-        默认是“诊断模型”页保存的方案，这里的修改只对本次{{ localConfig.diagnosisMode === 'realtime' ? '（实时模式由后端自动诊断，使用保存的方案）' : '选择的文件生效' }}。
+        {{ localConfig.diagnosisMode === 'realtime'
+          ? '实时监控按保存的方案诊断，修改后请保存。'
+          : '保存的方案也用于实时监控；不保存只对本次选择的文件生效。' }}
       </div>
       <div v-if="!schemeOptions" class="sim-info">正在读取诊断方案...</div>
-      <scheme-editor
-        v-else
-        v-model="localConfig.scheme"
-        :options="schemeOptions"
-        :disabled="localConfig.diagnosisMode === 'realtime'"
-      />
+      <scheme-editor v-else v-model="localConfig.scheme" :options="schemeOptions" />
     </el-card>
 
     <div class="action-bar">
@@ -132,8 +127,15 @@
 
 <script>
 import { getDataDirs } from '@/api/files'
-import { getAdaptiveStatus, getScheme } from '@/api/adaptive'
+import { getAdaptiveStatus, getScheme, saveScheme } from '@/api/adaptive'
 import SchemeEditor from '@/components/SchemeEditor'
+
+/** 与键的顺序无关的序列化：比较方案是否改过 */
+function stable(v) {
+  if (Array.isArray(v)) return `[${v.map(stable).join(',')}]`
+  if (v && typeof v === 'object') return `{${Object.keys(v).sort().map(k => `${JSON.stringify(k)}:${stable(v[k])}`).join(',')}}`
+  return JSON.stringify(v)
+}
 
 export default {
   name: 'ConfigStep',
@@ -147,6 +149,9 @@ export default {
   data() {
     return {
       schemeOptions: null,
+      savedScheme: null,
+      defaultScheme: null,
+      savingScheme: false,
       specimens: []
     }
   },
@@ -154,10 +159,15 @@ export default {
     getAdaptiveStatus().then(st => { this.specimens = st.specimens || [] }).catch(() => {})
     getScheme().then(st => {
       if (!this.localConfig.scheme) this.$set(this.localConfig, 'scheme', JSON.parse(JSON.stringify(st.scheme)))
+      this.savedScheme = st.scheme
+      this.defaultScheme = st.default
       this.schemeOptions = st.options
     }).catch(() => { this.schemeOptions = { bench: [], specimen: [] } })
   },
   computed: {
+    schemeChanged() {
+      return !!this.savedScheme && stable(this.localConfig.scheme) !== stable(this.savedScheme)
+    },
     localConfig: {
       get() {
         return this.config
@@ -168,6 +178,20 @@ export default {
     }
   },
   methods: {
+    resetScheme() {
+      if (this.defaultScheme) this.$set(this.localConfig, 'scheme', JSON.parse(JSON.stringify(this.defaultScheme)))
+    },
+    async onSaveScheme() {
+      this.savingScheme = true
+      try {
+        const st = await saveScheme(this.localConfig.scheme)
+        this.savedScheme = st.scheme
+        this.$set(this.localConfig, 'scheme', JSON.parse(JSON.stringify(st.scheme)))
+        this.$message.success('诊断方案已保存，实时监控与之后的诊断都按此方案进行')
+      } finally {
+        this.savingScheme = false
+      }
+    },
     /** 输入框下拉：已登记 / 预置的数据目录 */
     async suggestDirs(query, callback) {
       try {
@@ -188,16 +212,13 @@ export default {
 </script>
 
 <style scoped>
+.scheme-head { display: flex; align-items: center; gap: 8px; }
+.scheme-actions { margin-left: auto; }
 .opt-state {
   float: right;
   color: #8492a6;
   font-size: 12px;
   margin-left: 12px;
-}
-.specimen-tip {
-  font-size: 12px;
-  color: #909399;
-  line-height: 36px;
 }
 .sim-info {
   font-size: 13px;

@@ -3,8 +3,6 @@
     <header class="sp-head">
       <div>
         <h2>诊断模型</h2>
-        <p class="lead">诊断方案决定诊断时用哪些模型。试验台模型全台共用（换被试件不用重建）；每个被试件自动学习自己的健康基准，
-          学习完成后冻结，之后只和它自己比较。只用 9 个诊断信号。</p>
       </div>
       <div class="head-actions">
         <span class="current-label">在台被试件</span>
@@ -26,15 +24,10 @@
     </div>
 
     <div v-loading="loading" class="sp-body">
-      <nav class="rail" aria-label="诊断方案、试验台模型与被试件">
-        <button type="button" :class="['rail-item', 'ok', { active: selected === 'scheme' }]" @click="select('scheme')">
-          <span class="rail-name">诊断方案</span>
-          <span class="rail-method">诊断时用哪些模型、怎样参与结论</span>
-          <span class="rail-meta"><i class="dot" />{{ schemeText }}</span>
-        </button>
+      <nav class="rail" aria-label="标准实验台数据拟合模型与被试件">
         <div class="rail-title">模型</div>
         <button type="button" :class="['rail-item', bench ? 'ok' : 'pending', { active: selected === 'bench' }]" @click="select('bench')">
-          <span class="rail-name">试验台模型</span>
+          <span class="rail-name">标准实验台数据拟合模型</span>
           <span class="rail-method">实际流量、油温、P1 → P5、P6、P9、流量计偏差</span>
           <span class="rail-meta">
             <i class="dot" />{{ bench ? `v${bench.version} · ${bench.summary.samples} 条样本` : '未建立' }}
@@ -57,42 +50,23 @@
         <div v-if="!loading && !specimens.length" class="rail-empty">还没有被试件。诊断时会按数据目录自动建档，也可以手动新建。</div>
       </nav>
 
-      <!-- 诊断方案 -->
-      <section v-if="selected === 'scheme'" class="sheet">
+      <!-- 标准实验台数据拟合模型 -->
+      <section v-if="selected === 'bench'" class="sheet">
         <div class="sheet-head">
           <div class="title-block">
-            <h3>诊断方案</h3>
-            <p class="desc">保存的方案用于试验台实时监控与后台自动诊断；在“自动诊断”页处理文件时可以临时修改（只影响那一次）。
-              每份报告都会列出实际用到的模型。</p>
-          </div>
-          <div class="sheet-actions">
-            <el-button size="small" @click="resetScheme">恢复默认</el-button>
-            <el-button size="small" type="primary" :disabled="!schemeDirty" :loading="busy" @click="onSaveScheme">保存方案</el-button>
-          </div>
-        </div>
-        <scheme-editor v-if="schemeDraft" v-model="schemeDraft" :options="schemeOptions" @input="schemeDirty = true" />
-      </section>
-
-      <!-- 试验台模型 -->
-      <section v-else-if="selected === 'bench'" class="sheet">
-        <div class="sheet-head">
-          <div class="title-block">
-            <h3>试验台模型</h3>
-            <p class="desc">按实际流量（两只诊断流量计扣除固有偏差后的均值）、油温、P1 给出 P5、P6、P9 与两只流量计的固有偏差，
-              以及健康基准（噪声水平、密度、涡轮流量计偏差）。所有被试件的健康数据一起训练，与被试件无关。</p>
+            <h3>标准实验台数据拟合模型</h3>
           </div>
           <div class="sheet-actions">
             <el-button size="small" icon="el-icon-cpu" :loading="busy" @click="onBuildBench">用全部健康样本重建</el-button>
           </div>
         </div>
-        <div v-if="!bench" class="empty">还没有试验台模型。导入正常数据（合格健康样本达到 12 条）后自动建立。</div>
+        <div v-if="!bench" class="empty">还没有标准实验台数据拟合模型。导入正常数据（合格健康样本达到 12 条）后自动建立。</div>
         <template v-else>
           <el-alert v-if="benchCandidate" type="warning" :closable="false" class="candidate">
             <div slot="title">候选版本 v{{ benchCandidate.version }}（{{ TRIGGER_TEXT[benchCandidate.trigger] || '' }}，{{ time(benchCandidate.created_at) }}）</div>
             <div class="cand-body">
               <p>样本 {{ benchCandidate.summary.samples }} 条，流量范围
-                {{ range(benchCandidate.summary.ranges.flow, 0) }} L/h（当前 {{ range(bench.summary.ranges.flow, 0) }} L/h）。
-                试验台模型是所有诊断的参照，确认后才替换。</p>
+                {{ range(benchCandidate.summary.ranges.flow, 0) }} L/h（当前 {{ range(bench.summary.ranges.flow, 0) }} L/h）。</p>
               <table v-if="benchCandidate.summary.comparison" class="mini">
                 <thead><tr><th>输出</th><th>当前误差</th><th>候选误差</th><th>预测最大差别</th></tr></thead>
                 <tbody>
@@ -133,7 +107,7 @@
           </el-table>
 
           <h4 class="sub">流量计固有偏差
-            <el-tooltip content="两只诊断流量计相对两者均值的偏差。“各次安装”之间变化明显（如超过 0.5%）说明在两次测试之间有一只表漂移了，可在诊断趋势中继续观察" placement="top"><i class="el-icon-question" /></el-tooltip>
+            <el-tooltip content="两只诊断流量计相对两者均值的偏差" placement="top"><i class="el-icon-question" /></el-tooltip>
           </h4>
           <el-table :data="bench.summary.meters" size="small" class="tbl">
             <el-table-column prop="column" label="流量计" width="140" />
@@ -153,7 +127,7 @@
                 <dd>{{ bench.summary.health.density.rho20.toFixed(1) }} kg/m³<br>
                   <small>每 ℃ {{ bench.summary.health.density.slope.toFixed(2) }} kg/m³</small></dd></div>
               <div v-for="t in bench.summary.health.turbine" :key="t.meter" class="fact">
-                <dt>涡轮流量计模型 · {{ t.meter }}</dt>
+                <dt>涡轮流量计仿真模型 · {{ t.meter }}</dt>
                 <dd>固有偏差 {{ fmtSigned(t.bias, true) }}<br><small>离散 {{ pct(t.std) }}（{{ t.n }} 条）</small></dd>
               </div>
             </dl>
@@ -196,8 +170,7 @@
         <!-- 学习进度 -->
         <div v-if="detail.state === 'learning'" class="learning">
           <div class="learning-head">
-            <b>学习中</b>：工况覆盖达标后自动建立该被试件的数据基准并启用。期间照常按试验台模型诊断流量计、压力测点、管路与泄漏；
-            被试泵出力与温升在数据基准建立后判断（指定了仿真模型时，用标定后的仿真模型判断）。
+            <b>学习中</b>：工况覆盖达标后自动建立数据基准
           </div>
           <ul v-if="detail.coverage && detail.coverage.missing.length" class="missing">
             <li v-for="m in detail.coverage.missing" :key="m"><i class="el-icon-circle-close" /> 还缺：{{ m }}</li>
@@ -247,13 +220,12 @@
         </el-row>
 
         <h4 class="sub">仿真模型（被试泵参照）
-          <el-tooltip content="诊断方案中被试泵判断为“自动”时：该被试件还没有数据基准，就用这里指定的仿真模型（如 AMESim），按该被试件的健康样本标定后使用" placement="top"><i class="el-icon-question" /></el-tooltip>
+          <el-tooltip content="该被试件还没有数据基准时，用此模型判断被试泵出力（按健康样本标定）" placement="top"><i class="el-icon-question" /></el-tooltip>
         </h4>
         <div class="channels">
           <el-select v-model="simModel" size="mini" clearable placeholder="不指定" style="width: 280px" @change="saveSimModel">
             <el-option v-for="m in simModels" :key="m.id" :label="m.name + (m.available ? '' : '（还没有结果）')" :value="m.id" />
           </el-select>
-          <span class="muted">学习完成前，新被试件也能判断被试泵出力</span>
         </div>
 
         <h4 class="sub">样本（{{ detail.sample_rows.length }} 条，可参与训练 {{ detail.trainable }} 条）</h4>
@@ -343,20 +315,18 @@ import {
   STATE_TAG, TRIGGER_TEXT
 } from '@/api/adaptive'
 import Versions from './Versions'
-import SchemeEditor from '@/components/SchemeEditor'
-import { getScheme, saveScheme } from '@/api/adaptive'
 
 const HEALTH_TEXT = { healthy: '正常', suspect: '可疑', unknown: '未知' }
 
 export default {
   name: 'Specimens',
-  components: { Versions, SchemeEditor },
+  components: { Versions },
   data() {
     return {
       loading: false, busy: false, status: null, selected: 'bench', detail: null, currentId: null,
       job: { state: 'idle' }, timer: null, chart: null,
       editVisible: false, edit: {}, importVisible: false, imp: { path: '', trusted: true },
-      simModel: '', scheme: null, schemeDraft: null, schemeDirty: false,
+      simModel: '',
       STATE_TAG, TRIGGER_TEXT, HEALTH_TEXT
     }
   },
@@ -366,14 +336,6 @@ export default {
     benchCandidate() { return this.status && this.status.bench_candidate },
     benchVersions() { return (this.status && this.status.bench_versions) || [] },
     simModels() { return (this.status && this.status.sim_models) || [] },
-    schemeOptions() { return (this.scheme && this.scheme.options) || { bench: [], specimen: [] } },
-    schemeText() {
-      const sch = this.scheme && this.scheme.scheme
-      if (!sch) return '—'
-      const opts = this.schemeOptions
-      const name = (group, v) => ((opts[group] || []).find(o => o.value === v) || {}).label || v
-      return `试验台：${name('bench', sch.bench.model).replace(/（.*）$/, '')}；被试泵：${name('specimen', sch.specimen.model).replace(/（.*）$/, '')}`
-    },
     jobPercent() { return this.job.total ? Math.round(100 * this.job.done / this.job.total) : 0 },
     coverageGrid() {
       const rows = (this.detail && this.detail.sample_rows) || []
@@ -395,9 +357,7 @@ export default {
     }
   },
   created() {
-    if (this.$route.query.tab === 'scheme') this.selected = 'scheme'
     this.load()
-    this.loadScheme()
   },
   beforeDestroy() {
     clearInterval(this.timer)
@@ -411,7 +371,7 @@ export default {
         this.currentId = this.status.current_specimen
         this.job = this.status.job || { state: 'idle' }
         if (this.job.state === 'running') this.poll()
-        if (keep && this.selected !== 'bench' && this.selected !== 'scheme') {
+        if (keep && this.selected !== 'bench') {
           if (this.specimens.some(s => s.id === this.selected)) await this.loadDetail(this.selected)
           else this.select('bench')
         }
@@ -422,27 +382,7 @@ export default {
     async select(id) {
       this.selected = id
       this.detail = null
-      if (id !== 'bench' && id !== 'scheme') await this.loadDetail(id)
-    },
-    async loadScheme() {
-      this.scheme = await getScheme()
-      this.schemeDraft = JSON.parse(JSON.stringify(this.scheme.scheme))
-      this.schemeDirty = false
-    },
-    resetScheme() {
-      this.schemeDraft = JSON.parse(JSON.stringify(this.scheme.default))
-      this.schemeDirty = true
-    },
-    async onSaveScheme() {
-      this.busy = true
-      try {
-        this.scheme = await saveScheme(this.schemeDraft)
-        this.schemeDraft = JSON.parse(JSON.stringify(this.scheme.scheme))
-        this.schemeDirty = false
-        this.$message.success('诊断方案已保存，之后的诊断（含试验台实时、自动诊断）按此方案进行')
-      } finally {
-        this.busy = false
-      }
+      if (id !== 'bench') await this.loadDetail(id)
     },
     async loadDetail(id) {
       this.detail = await getSpecimen(id)
@@ -552,7 +492,7 @@ export default {
       this.busy = true
       try {
         const r = await buildBenchModel()
-        this.$message.success(`已建立试验台模型 v${r.model.version}（${r.model.status === 'active' ? '已启用' : '待确认'}）`)
+        this.$message.success(`已建立标准实验台数据拟合模型 v${r.model.version}（${r.model.status === 'active' ? '已启用' : '待确认'}）`)
         await this.load()
       } finally {
         this.busy = false

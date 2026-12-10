@@ -47,7 +47,8 @@ def diagnose_and_learn(task: Dict, df, density: Optional[float] = None, models: 
     """确定被试件（目录没有对应档案时按目录名新建）→ 诊断 → 样本入库与自主学习。
     学习出错不影响诊断结果。"""
     from pump_test_bench.app.adaptive import learning
-    specimen_id = task.get("specimen_id")
+    from pump_test_bench.app.diagnosis import scheme as scheme_mod
+    specimen_id = task.get("specimen_id") or scheme_mod.pinned_specimen(scheme_mod.effective(scheme))
     try:
         specimen_id = learning.prepare(specimen_id, task.get("path"), task.get("file_name"), task.get("mode"))
     except ValueError:

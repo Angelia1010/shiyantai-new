@@ -1,4 +1,4 @@
-"""诊断时由数据试验台模型 + 被试泵参照给出各诊断信号的健康预期值（接口沿用 ModelView）。
+"""诊断时由标准实验台数据拟合模型 + 被试泵参照给出各诊断信号的健康预期值（接口沿用 ModelView）。
 
 只用 bench.json 的 9 个诊断信号（流量只看供油流量1-2、回油流量1-2）。
 
@@ -8,7 +8,7 @@
 - 没有（学习中、未识别、方案中不判断）：Q* = 两只诊断流量计（扣除固有偏差）的均值，不设锚点，
   实际流量由两只流量计与 P5、P6 互相约束；不判断被试泵出力与温升。
 
-各信号的预期：流量计 = Q*·(1 + 固有偏差)；P5、P6 = 试验台模型(Q*, 油温, P1) × (1 + 安装偏差)；
+各信号的预期：流量计 = Q*·(1 + 固有偏差)；P5、P6 = 标准实验台数据拟合模型(Q*, 油温, P1) × (1 + 安装偏差)；
 P9 = P1 + 供油段压降(Q*, 油温) + 安装偏差；回油温度 = 供油温度 + 被试件温升（只用数据基准时）。
 """
 import math
@@ -25,7 +25,7 @@ from pump_test_bench.app.diagnosis.checks import NOTICE, finding
 from pump_test_bench.app.diagnosis.expectation import DECISIVE, OFF, Expected, ModelView
 
 MODEL_ID = "bench_data"
-MODEL_NAME = "试验台模型（数据）"
+MODEL_NAME = "标准实验台数据拟合模型"
 STATE_TEXT = {"learning": "学习中", "ready": "已启用"}
 
 
@@ -125,12 +125,12 @@ def expect(L: Layered, signals: SignalSet, seg: pd.DataFrame, values: Dict[str, 
         return Expectation(None, kind, anchor, rows, elastic, outside, notes,
                            {"measured": q_meas, "specimen": q_spec, "extrapolated": bool(spec_far)})
     bench_out = md.bench_outside(bench, q, temp, p1)
-    outside += _outside_text(bench_out, "试验台模型：")
+    outside += _outside_text(bench_out, "标准实验台数据拟合模型：")
     infl = _inflation(acfg, bench_out)
     far_flow = [x for x in bench_out if x[0] == "q" and x[4] > float(acfg["bench"].get("max_extrapolation", 0.1))]
     if far_flow:
-        notes.append("实际流量超出试验台模型的范围（" + "；".join(_outside_text(far_flow, "")) +
-                     "），本次不比较 P5、P6、P9；这次的数据会用于扩展试验台模型（新版本需在“诊断模型”页确认）")
+        notes.append("实际流量超出标准实验台数据拟合模型的范围（" + "；".join(_outside_text(far_flow, "")) +
+                     "），本次不比较 P5、P6、P9；这次的数据会用于扩展标准实验台数据拟合模型（新版本需在“诊断模型”页确认）")
 
     def meta(col):
         s = signals.by_column(col)
@@ -263,7 +263,7 @@ def model_view(seg: pd.DataFrame, cfg: Dict, signals: SignalSet, unusable: Set[s
     view.specimen_mode = spec_s.get("mode", DECISIVE) if L.ref else OFF
     view.turbine_mode = (L.scheme.get("auxiliary") or {}).get("turbine", DECISIVE)
     if mode == OFF:
-        view.notes.append("试验台模型已在诊断方案中关闭")
+        view.notes.append("标准实验台数据拟合模型已在诊断方案中关闭")
         return view
     speed, temp, p1, temp_col = _inputs(seg, signals, unusable)
     missing = [name for name, v in (("油温", temp), ("P1进口压力", p1)) if v is None]
@@ -337,12 +337,11 @@ def _notices(L: Layered, ex: Expectation) -> List[Dict]:
             prog = L.learning or {}
             text = (f"被试件“{name}”还在学习中（已有合格健康样本 {prog.get('samples', 0)} 条"
                     + (f"，还缺：{'；'.join(prog.get('missing') or [])}" if prog.get("missing") else "") + "）。"
-                    "本次只按试验台模型诊断流量计、压力测点、管路与泄漏；被试泵出力与温升在该被试件的基准建立后才判断")
+                    "本次不判断被试泵出力与温升")
             out.append(finding("specimen", NOTICE, "被试件学习中", text, "specimen", "被试件", None))
         elif not L.specimen and L.ref is None and not L.ref_note:
             out.append(finding("specimen", NOTICE, "未指定被试件",
-                               "没有指定被试件，也无法按目录识别：只按试验台模型诊断流量计、压力测点、管路与泄漏，"
-                               "不判断被试泵出力与温升。可在“诊断模型”页建立被试件档案", "specimen", "被试件", None))
+                               "没有指定被试件，也无法按目录识别，本次不判断被试泵出力与温升", "specimen", "被试件", None))
         elif L.ref_note:
             out.append(finding("specimen", NOTICE, "未判断被试泵", L.ref_note, "specimen", "被试件", None))
     else:

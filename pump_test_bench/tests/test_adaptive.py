@@ -145,7 +145,7 @@ def test_pump_wear_on_new_specimen_is_measured_against_its_own_baseline():
 
 
 def test_unknown_specimen_is_diagnosed_on_bench_layer_only():
-    """没有被试件信息：只按台架模型诊断，不判断被试泵出力（流量差 30% 也不报出力问题）。"""
+    """没有被试件信息：只按标准实验台数据拟合模型诊断，不判断被试泵出力（流量差 30% 也不报出力问题）。"""
     from pump_test_bench.app.diagnosis.engine import diagnose_frame
     df = frame(B_DIR / "N3000-P0.15.txt")
     body = diagnose_frame(df, task_path="/somewhere/新来的被试件", file_name="N3000-P0.15.txt")
@@ -171,10 +171,10 @@ def test_scheme_selects_models_and_comparisons():
     # 被试泵判断“仅作参考”：出力下降只作为注意，不影响结论
     ref = diagnose_frame(df, scheme={"specimen": {"mode": "reference"}}, **kw)
     assert ref["result"] == "normal" and any(f.get("reference_only") for f in ref["findings"])
-    # 不判断被试泵：只用试验台模型
+    # 不判断被试泵：只用标准实验台数据拟合模型
     none = diagnose_frame(df, scheme={"specimen": {"model": "none"}}, **kw)
     assert none["models_used"][1]["mode"] == "未判断" and none["specimen"]["flow_reference"]["anchor"] == "none"
-    # 单一模型（上一版的标准台系统模型）+ 数据模型作对比
+    # 单一模型（上一版的标准台系统仿真模型）+ 数据模型作对比
     single = diagnose_frame(frame(A_DIR / "标准台性能录取数据" / "36-38摄氏度" / "S4975-P0.15.txt"),
                             scheme={"bench": {"model": "sim:bench", "compare": ["data"]}})
     assert single["models_used"][0]["model"].startswith("单一模型")
@@ -185,7 +185,7 @@ def test_scheme_selects_models_and_comparisons():
 
 
 def test_specimen_reference_from_simulation_model_is_calibrated():
-    """仿真模型作被试泵参照：用该被试件的健康样本标定后使用（这里用上一版的标准台系统模型代替 AMESim）。"""
+    """仿真模型作被试泵参照：用该被试件的健康样本标定后使用（这里用上一版的标准台系统仿真模型代替 AMESim）。"""
     from pump_test_bench.app.diagnosis.engine import diagnose_frame
     body = diagnose_frame(frame(B_DIR / "N2000-P0.15.txt"), scheme={"specimen": {"model": "sim:bench"}},
                           task_path=str(B_DIR), file_name="N2000-P0.15.txt")
@@ -247,7 +247,7 @@ def test_adaptive_api(adaptive_env, token):
     assert dup.status_code == 400 and "已对应" in dup.get_json()["error"]
     assert client.put(f"/adaptive/specimens/{sid}", headers=h, json={"sim_model": "bench"}).get_json()["sim_model"] == "bench"
     bad = client.put(f"/adaptive/specimens/{sid}", headers=h, json={"sim_model": "turbine_large"})
-    assert bad.status_code == 400            # 涡轮流量计模型没有诊断流量输出，不能作为被试泵参照
+    assert bad.status_code == 400            # 涡轮流量计仿真模型没有诊断流量输出，不能作为被试泵参照
     sch = client.get("/diagnosis/scheme", headers=h).get_json()
     assert sch["scheme"]["bench"]["model"] == "auto" and any(o["value"] == "sim:bench" for o in sch["options"]["bench"])
     saved = client.put("/diagnosis/scheme", headers=h, json={"specimen": {"mode": "reference", "compare": ["sim:bench"]}})
@@ -283,3 +283,36 @@ def test_task_with_specimen_and_feedback(adaptive_env, token):
     assert client.get(f"/tasks/{task['task_id']}/feedback", headers=h).get_json()["verdict"] == "confirmed"
     hist = client.get(f"/diagnosis/history?source=all&specimen_id={listed['specimen_id']}", headers=h).get_json()
     assert hist["items"] and hist["items"][0]["specimen"] == listed["specimen_id"]
+
+
+def test_scheme_can_pin_a_specimen_baseline():
+    """诊断方案中被试泵判断可以直接选某个被试件的数据基准：本次按这个被试件诊断（不按目录识别）。"""
+    from pump_test_bench.app.adaptive import service, store
+    from pump_test_bench.app.diagnosis.engine import diagnose_frame
+    opts = service.scheme_options()["options"]["specimen"]
+    b = next(s for s in store.list_specimens() if s["name"] == "试验数据保存")
+    pinned = next(o for o in opts if o["value"] == f"specimen:{b['id']}")
+    assert pinned["available"] and pinned["label"] == b["name"]   # 与“诊断模型”页的名称一致
+    sims = {o["label"] for o in service.scheme_options()["options"]["auxiliary"]}
+    assert "涡轮流量计仿真模型（大流量管路）" in sims and "涡轮流量计仿真模型（小流量管路）" in sims
+    df = frame(B_DIR / "N2000-P0.15.txt")
+    body = diagnose_frame(df, scheme={"specimen": {"model": f"specimen:{b['id']}"}})   # 没有目录信息
+    assert body["result"] == "normal"
+    assert body["specimen"]["specimen"]["id"] == b["id"] and body["specimen"]["identification"]["text"] == "诊断方案指定"
+
+
+
+def test_scheme_selects_turbine_model():
+    """辅助检查可以选用哪个涡轮流量计仿真模型；健康基准是用另一个模型标定的，就不用它的固有偏差。"""
+    from pump_test_bench.app.diagnosis import turbine_check
+    from pump_test_bench.app.diagnosis.engine import diagnose_frame
+    df = frame(A_DIR / "标准台性能录取数据" / "36-38摄氏度" / "S4975-P0.15.txt")
+    body = diagnose_frame(df, scheme={"auxiliary": {"turbine_model": "sim:turbine_small"}})
+    used = next(m for m in body["models_used"] if m["group"] == "辅助检查")
+    assert used["model"] == "涡轮流量计仿真模型（小流量管路）"
+    # 健康基准用大流量管路模型标定：换成小流量管路模型时不用这份固有偏差
+    seg = df.iloc[: len(df) // 2]
+    cfg = {"turbine": {"model": "turbine_small", "calibrated_model": "turbine_large", "meters": {}}}
+    tc = turbine_check.check(seg, cfg, "回油流量1-2", [], None, {"turbine_model": "turbine_large",
+                             "turbine": {"回油流量1-2": {"coef": [0.1], "ranges": {}, "std": 0.01}}}, 40.0)
+    assert not tc.available

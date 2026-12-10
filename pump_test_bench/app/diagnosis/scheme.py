@@ -2,12 +2,12 @@
 
 按“判断什么”分三组：
 
-- bench（试验台模型）：流量计、压力测点、管路、泄漏。
-    model = data          数据学习的试验台模型（两层模型的台架层，与被试件无关）；
-            sim:<模型 id>  单一模型（仿真模型页中的系统模型，如按电传转速的“标准台系统模型”、AMESim 系统模型）：
+- bench（标准实验台数据拟合模型）：流量计、压力测点、管路、泄漏。
+    model = data          数据学习的标准实验台数据拟合模型（两层模型的台架层，与被试件无关）；
+            sim:<模型 id>  单一模型（仿真模型页中的系统模型，如按电传转速的“标准台系统仿真模型”、AMESim 系统模型）：
                           由它给出全部预期值，被试泵判断也以它为准（与上一版相同的方式）；
-            auto          有数据试验台模型时用它，否则用 bench.json 的 model（单一模型）。
-- specimen（被试泵判断）：被试泵出力、温升。只在 bench 用数据试验台模型时有效。
+            auto          有标准实验台数据拟合模型时用它，否则用 bench.json 的 model（单一模型）。
+- specimen（被试泵判断）：被试泵出力、温升。只在 bench 用标准实验台数据拟合模型时有效。
     model = auto          该被试件的数据基准 → 被试件档案中指定的仿真模型 → 不判断，按顺序取第一个可用的；
             data          该被试件的数据基准（还在学习时不判断）；
             sim:<模型 id>  仿真模型（如 AMESim）给出的流量，用该被试件的健康样本标定后使用；
@@ -27,9 +27,9 @@ GROUPS = ("bench", "specimen")
 DEFAULT: Dict = {
     "bench": {"model": "auto", "mode": "decisive", "sigma_warn": 4.0, "sigma_alarm": 7.0, "compare": []},
     "specimen": {"model": "auto", "mode": "decisive", "sigma_warn": 4.0, "sigma_alarm": 7.0, "compare": []},
-    "auxiliary": {"turbine": "decisive"},
+    "auxiliary": {"turbine": "decisive", "turbine_model": "auto"},
 }
-GROUP_TEXT = {"bench": "试验台模型", "specimen": "被试泵判断"}
+GROUP_TEXT = {"bench": "标准实验台数据拟合模型", "specimen": "被试泵判断"}
 
 
 def _check_model(group: str, value) -> str:
@@ -37,7 +37,15 @@ def _check_model(group: str, value) -> str:
     allowed = ("auto", "data") + (("none",) if group == "specimen" else ())
     if v in allowed or (v.startswith("sim:") and len(v) > 4):
         return v
-    raise ValueError(f"{GROUP_TEXT[group]}的模型只能是 {'、'.join(allowed)} 或 sim:<模型 id>")
+    if group == "specimen" and v.startswith("specimen:") and len(v) > 9:
+        return v
+    raise ValueError(f"{GROUP_TEXT[group]}的模型只能是 {'、'.join(allowed)}、sim:<模型 id> 或 specimen:<被试件 id>")
+
+
+def pinned_specimen(sch: Dict) -> Optional[str]:
+    """被试泵判断选了某个被试件的数据基准（specimen:<id>）时，本次就按这个被试件诊断。"""
+    v = ((sch or {}).get("specimen") or {}).get("model") or ""
+    return v[9:] if v.startswith("specimen:") else None
 
 
 def check(value, partial: bool = True) -> Dict:
@@ -87,6 +95,11 @@ def check(value, partial: bool = True) -> Dict:
             if aux["turbine"] not in MODES:
                 raise ValueError("涡轮流量计复核只能是 decisive、reference 或 off")
             out["auxiliary"]["turbine"] = aux["turbine"]
+        if "turbine_model" in aux:
+            v = str(aux["turbine_model"] or "auto").strip()
+            if v != "auto" and not (v.startswith("sim:") and len(v) > 4):
+                raise ValueError("涡轮流量计复核的模型只能是 auto 或 sim:<模型 id>")
+            out["auxiliary"]["turbine_model"] = v
     return out
 
 
@@ -98,7 +111,7 @@ def merge(base: Dict, override: Optional[Dict]) -> Dict:
 
 
 def saved() -> Dict:
-    """保存的方案；还没保存过时，从上一版的诊断方案迁移（“标准台系统模型”的方式 → 试验台模型的方式）。"""
+    """保存的方案；还没保存过时，从上一版的诊断方案迁移（“标准台系统仿真模型”的方式 → 标准实验台数据拟合模型的方式）。"""
     from pump_test_bench.app.diagnosis.settings import load_settings
     try:
         data = load_settings()
@@ -112,7 +125,17 @@ def saved() -> Dict:
 
 def effective(override: Optional[Dict] = None, saved_scheme: Optional[Dict] = None) -> Dict:
     """生效的方案：默认 ← 保存的 ← 本次临时设置。"""
-    return merge(merge(DEFAULT, saved() if saved_scheme is None else saved_scheme), check(override))
+    out = merge(merge(DEFAULT, saved() if saved_scheme is None else saved_scheme), check(override))
+    spec = out["specimen"]
+    if spec.get("model") == "data":   # 旧选项“该被试件的数据基准”：与“自动”一样先用识别到的被试件的数据基准
+        spec["model"] = "auto"
+    spec["compare"] = [c for c in spec.get("compare") or [] if c != "data"]
+    return out
+
+
+def turbine_model(sch: Dict) -> Optional[str]:
+    v = ((sch or {}).get("auxiliary") or {}).get("turbine_model") or "auto"
+    return v[4:] if v.startswith("sim:") else None
 
 
 def describe(choice: str, names: Dict[str, str]) -> str:

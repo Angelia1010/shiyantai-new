@@ -9,12 +9,12 @@
 - changepoint.py     稳定段内的突变 / 渐变检测
 - isolation.py       故障隔离的数学部分（假设检验 + 加权最小二乘）
 - hypotheses.py      标准台的故障假设目录（每种原因让哪些信号怎样变化）与描述
-- turbine_check.py   涡轮流量计二级诊断（用涡轮流量计模型复核被怀疑的流量计）
+- turbine_check.py   涡轮流量计二级诊断（用涡轮流量计仿真模型复核被怀疑的流量计）
 - flow_diagnosis.py  主油路流量诊断的流程：变点 → 隔离 → 二级诊断 → 发现与管路摘要
 - section_checks.py  分段检查：供油段压差（P9）、温升（回油温度）
 - causes.py          原因推断：把现象归并为故障原因
 - history.py         诊断历史：长期漂移
-- baseline.py        健康基准：各观测量的健康离散、两表固有差异、涡轮流量计模型标定、密度模型
+- baseline.py        健康基准：各观测量的健康离散、两表固有差异、涡轮流量计仿真模型标定、密度模型
 - engine.py          诊断入口：读文件 → 稳定段 → 自检 → 模型预期 → 隔离 → 分段检查 → 汇总结论
 - faults.py          简单的故障注入（验证诊断是否有效；按机理的完整注入见 tools/generate_fault_data.py）
 """

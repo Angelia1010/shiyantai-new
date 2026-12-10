@@ -34,7 +34,7 @@
         <el-button size="mini" @click="send('healthy')">确认正常</el-button>
         <el-button size="mini" @click="send('false_alarm')">误报</el-button>
         <el-button size="mini" type="danger" plain @click="send('confirmed')">确认故障</el-button>
-        <el-tooltip content="反馈会标记这次的数据：正常/误报的数据参与该被试件与试验台模型的学习，确认的故障数据不参与训练，作为故障案例保存" placement="top">
+        <el-tooltip content="确认正常、误报的数据参与模型学习；确认故障的数据不参与" placement="top">
           <i class="el-icon-question muted" />
         </el-tooltip>
       </template>

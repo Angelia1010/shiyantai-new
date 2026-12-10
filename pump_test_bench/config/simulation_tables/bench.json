@@ -2,7 +2,7 @@
  "version": 3,
  "kind": "formula",
  "model_id": "bench",
- "model_name": "标准台系统模型",
+ "model_name": "标准台系统仿真模型",
  "signature": "ac7134fdb545",
  "created": "2026-11-17 12:11:33",
  "model": {

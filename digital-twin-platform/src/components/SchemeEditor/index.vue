@@ -15,7 +15,7 @@
       </thead>
       <tbody>
         <tr>
-          <td class="g"><b>试验台模型</b><div class="hint">流量计、压力测点、管路、泄漏</div></td>
+          <td class="g"><b>标准实验台数据拟合模型</b><div class="hint">流量计、压力测点、管路、泄漏</div></td>
           <td>
             <el-select v-model="local.bench.model" size="mini" class="wide" :disabled="disabled" @change="emit">
               <el-option v-for="o in options.bench" :key="o.value" :label="optLabel(o)" :value="o.value" />
@@ -46,7 +46,7 @@
             <el-select v-model="local.specimen.model" size="mini" class="wide" :disabled="disabled || single" @change="emit">
               <el-option v-for="o in options.specimen" :key="o.value" :label="optLabel(o)" :value="o.value" />
             </el-select>
-            <div v-if="single" class="hint">试验台模型选了单一模型，被试泵也由它判断</div>
+            <div v-if="single" class="hint">由所选单一模型判断</div>
           </td>
           <td class="m">
             <el-select v-model="local.specimen.mode" size="mini" :disabled="disabled || single" @change="emit">
@@ -69,7 +69,11 @@
         </tr>
         <tr>
           <td class="g"><b>辅助检查</b><div class="hint">一级结论怀疑流量计时才做</div></td>
-          <td>涡轮流量计复核（回油质量流量 → 叶轮转速）</td>
+          <td>
+            <el-select v-model="local.auxiliary.turbine_model" size="mini" class="wide" :disabled="disabled" @change="emit">
+              <el-option v-for="o in options.auxiliary || []" :key="o.value" :label="optLabel(o)" :value="o.value" />
+            </el-select>
+          </td>
           <td class="m">
             <el-select v-model="local.auxiliary.turbine" size="mini" :disabled="disabled" @change="emit">
               <el-option v-for="(label, value) in MODE_LABELS" :key="value" :label="label" :value="value" />
@@ -80,10 +84,6 @@
         </tr>
       </tbody>
     </table>
-    <p class="foot">
-      “自动”按顺序用第一个可用的模型；明确指定的模型本次不可用时（服务没开、被试件还在学习）不会换用别的，该项不判断并在报告中写明原因。
-      “仅作参考”的结果只显示，不影响诊断结论。
-    </p>
   </div>
 </template>
 
@@ -97,14 +97,14 @@ function clone(v) {
 const EMPTY = {
   bench: { model: 'auto', mode: 'decisive', sigma_warn: 4, sigma_alarm: 7, compare: [] },
   specimen: { model: 'auto', mode: 'decisive', sigma_warn: 4, sigma_alarm: 7, compare: [] },
-  auxiliary: { turbine: 'decisive' }
+  auxiliary: { turbine: 'decisive', turbine_model: 'auto' }
 }
 
 export default {
   name: 'SchemeEditor',
   props: {
     value: { type: Object, default: null },
-    options: { type: Object, default: () => ({ bench: [], specimen: [] }) },
+    options: { type: Object, default: () => ({ bench: [], specimen: [], auxiliary: [] }) },
     disabled: { type: Boolean, default: false }
   },
   data() {
@@ -127,6 +127,7 @@ export default {
       return out
     },
     optLabel(o) {
+      if (o.note) return `${o.label}（${o.note}）`
       return o.available === false ? `${o.label}（当前不可用）` : o.label
     },
     compareOptions(group) {
@@ -156,5 +157,4 @@ export default {
   .hint { color: #8a96a6; font-size: 12px; margin-top: 2px; line-height: 1.4; }
   tr.inactive td { background: #fafbfc; }
 }
-.foot { color: #8a96a6; font-size: 12px; line-height: 1.6; margin: 8px 0 0; }
 </style>

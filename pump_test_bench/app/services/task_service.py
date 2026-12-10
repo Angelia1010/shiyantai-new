@@ -30,7 +30,7 @@
     PUT    /simulation/profile          保存诊断方案 {models: {模型 id: {mode, sigma_warn?, sigma_alarm?}}}
     GET    /tasks/<id>/report.docx      报告（Word）
     POST   /tasks/<id>/feedback         反馈 {verdict: confirmed|false_alarm|healthy, note?}（标记样本，参与学习）
-    GET    /adaptive/status             两层模型：台架模型（启用版本、候选版本、历史版本）、各被试件摘要、在台被试件、导入任务
+    GET    /adaptive/status             两层模型：标准实验台数据拟合模型（启用版本、候选版本、历史版本）、各被试件摘要、在台被试件、导入任务
     PUT    /adaptive/current            设置在台被试件 {specimen_id}（实时/自动诊断用）
     GET    /diagnosis/scheme            诊断方案（生效的方案、可选的模型）
     PUT    /diagnosis/scheme            保存诊断方案 {bench, specimen, auxiliary}
@@ -41,7 +41,7 @@
     POST   /adaptive/specimens/<id>/import   后台导入已有数据 {path, trusted}
     POST   /adaptive/specimens/<id>/build    用当前样本重新建立被试件模型（作为候选版本）
     POST   /adaptive/specimens/<id>/reset    维修后重新学习
-    POST   /adaptive/bench/build        用全部健康样本重新建立台架模型（作为候选版本）
+    POST   /adaptive/bench/build        用全部健康样本重新建立标准实验台数据拟合模型（作为候选版本）
     POST   /adaptive/models/<id>/activate    启用某个模型版本（确认候选版本或回滚）
     POST   /adaptive/models/<id>/reject      放弃候选版本
     PUT    /adaptive/samples/<id>       样本 {excluded?, label?}

@@ -54,7 +54,7 @@ class ModelView:
     obs_sigma: Dict[str, float] = field(default_factory=dict)    # 观测量 → 正常离散（故障隔离用，优先于健康基准）
     anchor_kind: str = "legacy"   # 实际流量参照：legacy（仿真模型按转速）/ specimen（被试件基准）/ auxiliary（辅助流量计）/ none
     notices: List[Dict] = field(default_factory=list)            # 需要写进报告的说明（注意级发现）
-    layer: Dict = field(default_factory=dict)                    # 报告中的“被试件与模型”信息
+    layer: Dict = field(default_factory=dict)                    # 报告中的“诊断模型”信息
     limit_k: tuple = (4.0, 8.0)   # 阈值 = max(工程阈值, k × 离散) 的 k（预警、异常）
     specimen_k: tuple = (4.0, 8.0)   # 被试泵判断（出力、温升）的倍数
     specimen_mode: str = DECISIVE    # 被试泵判断的方式（诊断方案）
