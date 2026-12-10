@@ -1,16 +1,8 @@
 <template>
   <div class="history-trend">
     <div class="toolbar">
-      <el-radio-group v-model="view" size="small" @change="render">
-        <el-radio-button label="meters">流量计偏差</el-radio-button>
-        <el-radio-button label="balance">供回油平衡</el-radio-button>
-        <el-radio-button label="output">被试泵出力</el-radio-button>
-        <el-radio-button label="mass">质量计 vs 流量</el-radio-button>
-      </el-radio-group>
+      <span class="trend-title">流量计偏差（相对诊断模型预测）</span>
       <div class="filters">
-        <el-select v-model="specimenId" size="small" clearable placeholder="全部被试件" style="width: 170px" @change="load">
-          <el-option v-for="sp in specimens" :key="sp.id" :label="sp.name" :value="sp.id" />
-        </el-select>
         <el-select v-model="source" size="small" style="width: 170px" @change="load">
           <el-option label="试验台实时 / 自动诊断" value="live" />
           <el-option label="手动选择的文件" value="file" />
@@ -32,19 +24,17 @@
 <script>
 import * as echarts from 'echarts'
 import { getDiagnosisHistory } from '@/api/tasks'
-import { getAdaptiveStatus } from '@/api/adaptive'
 import { resultLabel } from '@/utils/report'
 
 // 判定阈值（扣除固有偏差后）：有健康基准时的下限，见 pump_test_bench/config/bench.json
 const WARN = 1.5
-const ALARM = 2.5
+const ALARM = 3
 const PALETTE = ['#2563eb', '#0891b2', '#7c3aed', '#db2777', '#ea580c', '#65a30d']
 const GREY = '#9ca3af'
 
 const HINTS = {
-  meters: '每只流量计扣除固有偏差后、相对其余流量计的偏差。单次超过 ±1.5% 预警、±2.5% 异常；一条线持续往一个方向走，就是长期漂移。',
+  meters: '每只流量计相对诊断模型预测值的偏差。单次超过 ±1.5% 预警、±3% 异常；一条线持续往一个方向走，就是长期漂移。',
   balance: '供油流量比回油流量多出的百分比（扣除固有偏差）。持续为正且变大：缓慢发展的泄漏；为负：回油侧多计（夹气等）。',
-  output: '实际流量相对该被试件自身健康基准的偏差（只在被试件模型启用后有）。持续往下走：被试泵容积效率下降（磨损、内泄漏）。请先选择被试件。',
   mass: '质量流量计换算成体积后与体积流量计的偏差，按流量画。点沿“小流量偏差大、大流量偏差小”的曲线分布是零点漂移；各流量偏差差不多是标定漂移。'
 }
 
@@ -67,7 +57,7 @@ function refLines(values) {
 export default {
   name: 'HistoryTrend',
   data() {
-    return { view: 'meters', source: 'live', days: 90, items: [], loading: false, specimenId: '', specimens: [] }
+    return { view: 'meters', source: 'live', days: 90, items: [], loading: false }
   },
   computed: {
     hint() {
@@ -91,10 +81,7 @@ export default {
     async load() {
       this.loading = true
       try {
-        if (!this.specimens.length) {
-          getAdaptiveStatus().then(st => { this.specimens = st.specimens || [] }).catch(() => {})
-        }
-        const res = await getDiagnosisHistory(this.days, this.source, this.specimenId)
+        const res = await getDiagnosisHistory(this.days, this.source)
         this.items = res.items || []
       } finally {
         this.loading = false
@@ -130,17 +117,6 @@ export default {
           data: items.map(it => (it.meters && it.meters[col] != null ? +(it.meters[col] * 100).toFixed(3) : null)),
           markLine: i === 0 ? refLines([[WARN, '预警'], [-WARN, '预警'], [ALARM, '异常'], [-ALARM, '异常']]) : undefined
         }))
-      } else if (this.view === 'output') {
-        series = [{
-          name: '实际流量相对自身基准',
-          type: 'line',
-          showSymbol: items.length < 60,
-          symbolSize: 5,
-          connectNulls: true,
-          color: PALETTE[2],
-          data: items.map(it => (it.output != null ? +(it.output * 100).toFixed(3) : null)),
-          markLine: refLines([[-3, '预警'], [-6, '异常']])
-        }]
       } else {
         series = [{
           name: '供油 − 回油',
@@ -210,6 +186,7 @@ export default {
 </script>
 
 <style scoped>
+.trend-title { font-weight: 600; color: #303133; }
 .toolbar {
   display: flex;
   justify-content: space-between;

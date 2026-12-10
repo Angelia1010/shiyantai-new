@@ -1,10 +1,9 @@
-"""诊断模型的预测精度：用当前模型诊断正常数据，逐个信号比较实测值与模型预期值。
+"""诊断模型的预测精度：用当前启用的 503 诊断模型诊断正常数据，比较供油流量1-2、回油流量1-2 的采集值与预测值。
 
 用法（在仓库根目录）：
-    python -m pump_test_bench.tools.model_accuracy 标准台性能录取数据 试验数据保存 --out 预测偏差.csv
+    python -m pump_test_bench.tools.model_accuracy 25标准台性能录取数据 试验数据保存 --out 预测偏差.csv
 
-每个目录按数据目录识别被试件（与系统诊断时相同），输出每个文件、每个信号的实测值、预期值、偏差，并打印
-偏差在 0.5% / 1% / 2% 以内的个数。涡轮流量计复核（Hz）的行不计入统计。
+输出每个文件、每只流量计的采集值、预测值、偏差，并按数据目录打印偏差在 0.5% / 1% / 2% 以内的个数。
 """
 import argparse
 from pathlib import Path
@@ -23,12 +22,11 @@ def collect(dirs):
                 _, df = read_table(f)
             except ValueError:
                 continue
-            body = diagnose_frame(df, task_path=str(f.parent), file_name=f.name)
-            spec = ((body.get("specimen") or {}).get("specimen") or {}).get("name", "")
+            body = diagnose_frame(df)
             for m in body.get("models") or []:
                 for r in m.get("rows") or []:
                     if r.get("expected") and r.get("measured") is not None and r.get("unit") != "Hz":
-                        rows.append({"被试件": spec, "文件": str(f.relative_to(d)), "信号": r["column"], "单位": r.get("unit", ""),
+                        rows.append({"数据目录": d.name, "文件": str(f.relative_to(d)), "信号": r["column"], "单位": r.get("unit", ""),
                                      "实测": r["measured"], "预期": r["expected"]})
     out = pd.DataFrame(rows)
     if not out.empty:
@@ -39,7 +37,7 @@ def collect(dirs):
 
 def summary(df: pd.DataFrame) -> pd.DataFrame:
     a = df["相对偏差%"].abs()
-    g = df.assign(_a=a).groupby(["被试件", "信号"])["_a"]
+    g = df.assign(_a=a).groupby(["数据目录", "信号"])["_a"]
     return pd.DataFrame({"个数": g.size(), "≤0.5%": g.apply(lambda s: int((s <= 0.5).sum())),
                          "≤1%": g.apply(lambda s: int((s <= 1).sum())), "≤2%": g.apply(lambda s: int((s <= 2).sum())),
                          "中位数%": g.median().round(2), "最大%": g.max().round(2)})
@@ -57,8 +55,8 @@ def main(argv=None) -> int:
         df.to_csv(args.out, index=False, encoding="utf-8-sig")
         print(f"已写出 {args.out}")
     print(summary(df).to_string())
-    t = df[df["单位"] != "℃"]
-    print(f"\n流量与压力合计 {len(t)} 个，偏差 ≤0.5% 的 {int((t['相对偏差%'].abs() <= 0.5).sum())} 个"
+    t = df
+    print(f"\n合计 {len(t)} 个，偏差 ≤0.5% 的 {int((t['相对偏差%'].abs() <= 0.5).sum())} 个"
           f"（{(t['相对偏差%'].abs() <= 0.5).mean() * 100:.0f}%）")
     return 0
 

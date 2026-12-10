@@ -57,18 +57,6 @@
         </div>
 
         <dl class="facts">
-          <div class="fact usage">
-            <dt>
-              在诊断方案中
-              <el-tooltip content="在“自动诊断 → 诊断方案”中修改" placement="top"><i class="el-icon-question" /></el-tooltip>
-            </dt>
-            <dd>
-              <template v-if="usageOf(current).length">
-                <el-tag v-for="u in usageOf(current)" :key="u" size="mini" class="usage-tag">{{ u }}</el-tag>
-              </template>
-              <span v-else class="muted">未使用</span>
-            </dd>
-          </div>
         </dl>
 
         <div v-if="job.state === 'running' && job.model_id === current.id" class="job">
@@ -316,7 +304,6 @@ import {
   getSimulationStatus, predictModel, resetModelTable,
   updateModel
 } from '@/api/simulation'
-import { getAdaptiveStatus, getScheme } from '@/api/adaptive'
 import { errorMessage } from '@/utils/request'
 import { COMPONENTS } from '@/views/dashboard/scene/components'
 import FitResult from './FitResult'
@@ -336,9 +323,6 @@ export default {
       builders: [],
       curveVar: '',
       job: { state: 'idle' },
-      scheme: null,
-      specimens: [],
-      turbineModel: 'turbine_large',
       selectedId: '',
       tab: 'formulas',
       openOutputs: {},
@@ -437,30 +421,11 @@ export default {
         this.chart = null
       }
     },
-    /** 列表上的状态：颜色（ok / reference / off / pending）与一句话 */
+    /** 列表上的状态：颜色（ok / pending）与一句话 */
     statusOf(m) {
       if (!m.table) return { tone: 'pending', text: '还没有模型结果' }
       if (m.table.stale) return { tone: 'pending', text: '配置已修改，需要重建' }
-      const used = this.usageOf(m)
-      return used.length ? { tone: 'ok', text: used.join('、') } : { tone: 'off', text: '诊断中未使用' }
-    },
-    /** 该模型在诊断方案中的用途（单一模型、被试泵参照、对比、涡轮流量计复核） */
-    usageOf(m) {
-      const sch = (this.scheme && this.scheme.scheme) || {}
-      const key = `sim:${m.id}`
-      const out = []
-      const bench = sch.bench || {}
-      const spec = sch.specimen || {}
-      if (bench.model === key) out.push(`单一模型（${MODE_LABELS[bench.mode] || ''}）`)
-      if (spec.model === key) out.push(`被试泵参照（${MODE_LABELS[spec.mode] || ''}）`)
-      if ((bench.compare || []).includes(key) || (spec.compare || []).includes(key)) out.push('对比')
-      for (const sp of this.specimens) {
-        if (sp.sim_model === m.id) out.push(`“${sp.name}”的被试泵参照（自动时）`)
-      }
-      if (this.turbineModel === m.id && ((sch.auxiliary || {}).turbine || 'decisive') !== 'off') {
-        out.push(`涡轮流量计复核（${MODE_LABELS[(sch.auxiliary || {}).turbine || 'decisive']}）`)
-      }
-      return out
+      return { tone: 'ok', text: '已有结果' }
     },
     /** 模型的方式：内置模型（后端配置的计算） / 数据拟合 / 仿真 */
     methodText(m) {
@@ -515,7 +480,6 @@ export default {
       try {
         await updateModel(m.id, cfg)
         this.applyStatus(await getSimulationStatus())
-        if (!this.scheme) this.loadScheme()
         this.$message.success(message)
         return true
       } catch (e) {
@@ -582,7 +546,6 @@ export default {
       const wasRunning = this.running
       try {
         this.applyStatus(await getSimulationStatus())
-        if (!this.scheme) this.loadScheme()
         if (wasRunning && this.job.state === 'done' && this.job.result) {
           const r = this.job.result
           this.$message.success(`已建立“${this.job.model_name}”：${r.model}，${r.files} 个正常数据文件`)
@@ -596,15 +559,6 @@ export default {
         this.loading = false
       }
       if (this.running) this.timer = setTimeout(this.load, 1000)
-    },
-    async loadScheme() {
-      try {
-        const [sch, st] = await Promise.all([getScheme(), getAdaptiveStatus()])
-        this.scheme = sch
-        this.specimens = st.specimens || []
-      } catch (e) {
-        this.scheme = { scheme: {}}
-      }
     },
     openEditor(m) {
       this.editor = { visible: true, model: m ? m.config : null }

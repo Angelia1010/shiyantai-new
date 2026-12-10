@@ -1,0 +1,79 @@
+"""503 诊断模型的页面接口：模型信息与版本、后台训练、启用版本、诊断方案的可选项。"""
+import logging
+import threading
+from datetime import datetime
+from pathlib import Path
+from typing import Dict, List, Optional
+
+from pump_test_bench.app.diagnosis import model503 as m5
+from pump_test_bench.app.diagnosis import scheme as scheme_mod
+
+logger = logging.getLogger(__name__)
+_lock = threading.Lock()
+_job: Dict = {}
+
+
+def _summary(m: Dict, active: Optional[int]) -> Dict:
+    errs = {c: o.get("sigma") for c, o in (m.get("outputs") or {}).items()}
+    return {"version": int(m.get("version", 0)), "created": m.get("created"), "samples": m.get("samples"),
+            "builtin": bool(m.get("builtin")), "active": int(m.get("version", 0)) == active,
+            "data_dirs": m.get("data_dirs") or [], "errors": errs}
+
+
+def status() -> Dict:
+    active = m5.active_model()
+    av = int(active.get("version", 0)) if active else None
+    with _lock:
+        job = dict(_job)
+    return {"model": m5.describe(active), "versions": [_summary(m, av) for m in m5.versions()],
+            "job": job or None, "default_dirs": m5.load_cfg()["training"]["dirs"]}
+
+
+def _run(dirs: List[Path], user: str) -> None:
+    def progress(i: int, n: int) -> None:
+        with _lock:
+            _job.update(done=i, total=n, message=f"读取数据 {i}/{n}")
+    try:
+        model = m5.train(dirs, progress)
+        model["trained_by"] = user
+        m5.save(model)
+        with _lock:
+            _job.update(state="done", version=model["version"],
+                        message=f"已训练 v{model['version']} 并启用（合格样本 {model['samples']} 个）")
+        logger.info("用户 %s 训练 503 诊断模型 v%s：%s", user, model["version"], [str(d) for d in dirs])
+    except Exception as exc:
+        logger.exception("训练 503 诊断模型失败")
+        with _lock:
+            _job.update(state="failed", message=str(exc))
+
+
+def start_train(dirs: List[Path], user: str) -> Dict:
+    if not dirs:
+        raise ValueError("请选择训练数据目录")
+    with _lock:
+        if _job.get("state") == "running":
+            raise RuntimeError("正在训练，请等待完成")
+        _job.clear()
+        _job.update(state="running", started=datetime.now().strftime("%Y-%m-%d %H:%M:%S"), done=0, total=0,
+                    message="准备读取数据", dirs=[str(d) for d in dirs])
+    threading.Thread(target=_run, args=(dirs, user), daemon=True).start()
+    return dict(_job)
+
+
+def activate(version: int) -> Dict:
+    return _summary(m5.activate(version), int(version))
+
+
+def scheme_options() -> Dict:
+    active = m5.active_model()
+    name = m5.load_cfg()["name"]
+    vs = m5.versions()
+    opts = [{"value": "active", "label": f"当前启用的版本（v{active.get('version', 0)}）" if active else "当前启用的版本",
+             "available": bool(active)}]
+    for m in vs:
+        errs = "、".join(f"{c} {o['sigma'] * 100:.2f}%" for c, o in (m.get("outputs") or {}).items())
+        opts.append({"value": int(m.get("version", 0)),
+                     "label": f"v{m.get('version', 0)}（{m.get('created', '')[:10]}，误差 {errs}）", "available": True})
+    return {"scheme": scheme_mod.effective(saved_scheme=scheme_mod.saved()), "default": scheme_mod.DEFAULT,
+            "name": name, "options": {"version": opts},
+            "modes": {"decisive": "参与结论", "reference": "仅作参考", "off": "关闭"}}

@@ -92,7 +92,6 @@ export default {
         autoDiagnosis: true,
         mediumDensity: null, // 当前燃油 20 ℃ 密度；与工作台、自动诊断共用（诊断设置），留空按健康基准的油品
         scheme: null, // 本次诊断使用的模型（诊断方案），初始为保存的方案
-        specimenId: '', // 被试件；留空时按数据目录识别（实时模式按“在台被试件”）
         groupSize: 5
       },
       selectedFiles: [],

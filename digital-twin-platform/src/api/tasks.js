@@ -10,10 +10,9 @@ export function listTasks(params) {
 
 /**
  * 为一个数据文件创建诊断任务。mode: file | realtime（auto 由后端自动诊断创建）
- * specimenId：被试件；留空时诊断时按数据目录（实时模式按“在台被试件”）识别，目录没有对应档案时自动建档
  */
-export function createTask(path, fileName, mode, specimenId) {
-  return request({ url: `${BASE}/tasks`, method: 'post', data: { path, file_name: fileName, mode, specimen_id: specimenId || undefined } })
+export function createTask(path, fileName, mode) {
+  return request({ url: `${BASE}/tasks`, method: 'post', data: { path, file_name: fileName, mode } })
 }
 
 export function getTask(taskId) {
@@ -57,6 +56,6 @@ export function saveDiagnosisSettings(data) {
  * 历次诊断的关键指标（趋势图）。source: live（试验台实时/自动诊断）| file（手动选择文件）| all
  * 返回 { items: [{ task_id, file_name, mode, time, result, flow, temperature, meters: {列: 偏差}, labels, balance, mass }] }
  */
-export function getDiagnosisHistory(days = 90, source = 'live', specimenId) {
-  return request({ url: `${BASE}/diagnosis/history`, method: 'get', params: { days, source, specimen_id: specimenId || undefined } })
+export function getDiagnosisHistory(days = 90, source = 'live') {
+  return request({ url: `${BASE}/diagnosis/history`, method: 'get', params: { days, source } })
 }

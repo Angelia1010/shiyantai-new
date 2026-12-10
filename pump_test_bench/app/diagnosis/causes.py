@@ -181,7 +181,15 @@ def infer_causes(findings: List[Dict], signals: Optional[List[Dict]] = None) -> 
         if f in pool:
             causes.append(_sensor_cause(f, take(lambda x, t=f["target"]: x["target"] == t), kinds))
 
-    # 2) 故障隔离给出的原因
+    # 2) 诊断模型给出的原因（503 诊断模型：哪只流量计偏离预测）；同一测点的波动、毛刺、中途变化归到它的依据里
+    for f in [f for f in pool if f.get("cause")]:
+        if f in pool:
+            c = f["cause"]
+            items = take(lambda x, t=f["target"], ff=f: x is ff or (x["target"] == t and not x.get("cause")
+                                                                    and x["category"] in ("trend", "noise", "spike")))
+            causes.append(_cause(c["name"], items, c["explanation"], c["advice"], alternatives=c.get("alternatives")))
+
+    # 2') 故障隔离给出的原因
     for f in [f for f in pool if f.get("fault")]:
         if f in pool:
             causes.append(_isolated_cause(f, take(_related_to(f))))

@@ -1,4 +1,4 @@
-"""自动拟合：按变量角色确定公式结构，用正常数据拟合（与诊断模型相同的引擎 adaptive/regression.py：
+"""自动拟合：按变量角色确定公式结构，用正常数据拟合（与诊断模型相同的引擎 diagnosis/regression.py：
 稳健加权最小二乘、按组交叉验证估计误差），结果写成多项式公式。
 
 为什么按角色定结构，而不是让算法在数据里挑项：
@@ -125,8 +125,8 @@ class AutoFitBuilder(SurrogateBuilder):
                              {"roles": roles, "terms": 0, "note": "输出在正常数据中不变，或没有可用的变量：按固定值比较"})
         X = np.column_stack([data.variables[n] for n in names]).astype(float)
         # 结构按角色确定（主变量最高 max_degree 次、次变量二次、环境变量一次、交叉项），数据不够时依次简化；
-        # 拟合与误差估计用与诊断模型相同的引擎（adaptive/regression.py：稳健加权最小二乘、按组交叉验证）
-        from pump_test_bench.app.adaptive import regression as rg
+        # 拟合与误差估计用与诊断模型相同的引擎（diagnosis/regression.py：稳健加权最小二乘、按组交叉验证）
+        from pump_test_bench.app.diagnosis import regression as rg
         degrees = {**ROLE_DEGREE, "main": opts["max_degree"]}
         inter = opts["interactions"]
         while True:

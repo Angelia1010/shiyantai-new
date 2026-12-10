@@ -60,9 +60,6 @@
         </el-table-column>
         <el-table-column prop="file_name" label="文件名" min-width="200" show-overflow-tooltip />
         <el-table-column prop="path" label="目录" min-width="160" show-overflow-tooltip />
-        <el-table-column label="被试件" width="140" show-overflow-tooltip>
-          <template slot-scope="{ row }">{{ specimenNames[row.specimen_id] || (row.specimen_id ? row.specimen_id : '—') }}</template>
-        </el-table-column>
         <el-table-column label="状态" width="90">
           <template slot-scope="{ row }">
             <el-tooltip v-if="row.status === 'Failed'" :content="row.error || ''" placement="top">
@@ -187,7 +184,6 @@
 
 <script>
 import { deleteTasks, downloadReport, getReport, listTasks } from '@/api/tasks'
-import { getAdaptiveStatus } from '@/api/adaptive'
 import { RESULT_TAG, SEVERITY_LABELS, resultLabel, summarizeReport } from '@/utils/report'
 import { firstAlarmComponent, locateOnDashboard, openReportInNewTab } from '@/utils/reportLinks'
 import CauseList from '@/components/CauseList'
@@ -220,8 +216,7 @@ export default {
       loading: false,
       selected: [],
       reportDialog: { visible: false, report: null, row: null },
-      trendVisible: false,
-      specimenNames: {}
+      trendVisible: false
     }
   },
   computed: {
@@ -249,9 +244,6 @@ export default {
   },
   created() {
     this.load()
-    getAdaptiveStatus().then(st => {
-      this.specimenNames = Object.fromEntries((st.specimens || []).map(sp => [sp.id, sp.name]))
-    }).catch(() => {})
   },
   mounted() {
     this.startRefresh()

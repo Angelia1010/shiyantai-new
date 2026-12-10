@@ -1,4 +1,4 @@
-"""诊断算法：在真实的正常数据上按故障机理注入故障（tools/generate_fault_data），检验检出、定位与原因。"""
+"""诊断（503 标准试验台诊断模型）：在真实的正常数据上注入故障，检验检出、定位与原因。"""
 from functools import lru_cache
 from pathlib import Path
 
@@ -16,6 +16,7 @@ HEALTHY = Path(__file__).resolve().parents[2] / "标准台性能录取数据" / 
 REAL = HEALTHY / "36-38摄氏度" / "S4975-P0.15.txt"
 S, R = gen.SUPPLY, gen.RETURN
 COLUMNS = gen.FLOWS + [gen.MASS, gen.P1, gen.P5, gen.P6, gen.P9, gen.T_SUPPLY, gen.T_RETURN]
+GEAR = "齿轮流量计"
 
 
 @lru_cache(maxsize=8)
@@ -61,149 +62,84 @@ def test_healthy_file_is_normal():
     assert body["result"] == "normal", decisive(body)
     assert body["segment"]["found"] and body["segment"]["duration_s"] > 25
     assert body["condition"]["电传"] == 2000 and body["condition"]["P1"] == pytest.approx(0.15, abs=0.005)
-    assert body["loops"][0]["isolation"]["explanation"] == "各信号都正常"
-    model = body["models"][0]
-    assert model["available"] and all(abs(r["residual"]) < r["warn"] for r in model["rows"])
-    assert {s["column"] for s in body["signals"]} == {s["column"] for s in load_config()["signals"]}
+    rows = {r["column"]: r for r in body["models"][0]["rows"]}
+    assert set(rows) == {S, R} and all(abs(r["residual"]) < 0.01 for r in rows.values())
+    assert body["models_used"][0]["model"].startswith("503 标准试验台诊断模型")
+    # 没有燃油密度列：按 回油质量流量 ÷ 齿轮流量计 计算，并在报告中注明
+    assert any(f["title"] == "油液密度按质量流量计算" for f in body["findings"])
 
 
-def test_only_diagnosis_signals_are_used():
-    """不在 9 个诊断信号中的测点（如已损坏的 T6、其他流量计）不影响诊断。"""
-    df = _real()
-    df["供油流量1-1"] = 0.0
-    df["T6循环管路温度"] = 157.595
-    body = diagnose(df)
-    assert body["result"] == "normal" and not any(f["target"] in ("供油流量1-1", "T6循环管路温度") for f in body["findings"])
+def test_all_healthy_files_are_normal():
+    from pump_test_bench.tests.conftest import REPO_ROOT
+    results = {}
+    for f in sorted((REPO_ROOT / "25标准台性能录取数据").rglob("S*.txt"))[::4]:
+        results[f.name] = diagnose(_read(f).copy())["result"]
+    assert set(results.values()) == {"normal"}, results
 
 
 def test_report_curves_for_result_page():
-    """结果页画图用的信号曲线：正常数据都在正常范围内；故障信号跑出范围，受影响的信号有标记。"""
+    """结果页画图用的信号曲线：两只流量计有预测值与正常范围；注入故障的流量计跑出范围。"""
     body = diagnose(_real())
     curves = body["curves"]
     n = len(curves["time"])
     assert 30 <= n <= 300 and curves["segment"] is not None
     by_key = {s["key"]: s for s in curves["signals"]}
-    assert set(by_key) == {s["key"] for s in load_config()["signals"]}
-    for key in ("supply_flow", "return_flow", "outlet_pressure", "back_pressure", "control_pressure",
-                "return_temperature"):
+    assert {"supply_flow", "return_flow", "gear_flow", "return_mass_flow", "outlet_pressure"} <= set(by_key)
+    for key in ("supply_flow", "return_flow"):
         s = by_key[key]
         assert len(s["values"]) == len(s["expected"]) == len(s["band_low"]) == n
-        inside = [lo <= v <= hi for v, lo, hi in zip(s["values"], s["band_low"], s["band_high"])
-                  if None not in (v, lo, hi)]
+        inside = [lo <= v <= hi for v, lo, hi in zip(s["values"], s["band_low"], s["band_high"]) if None not in (v, lo, hi)]
         assert sum(inside) / len(inside) > 0.9, key
-        assert s["severity"] == "info" and not s.get("affected")
-    for key in ("speed", "supply_temperature", "inlet_pressure"):   # 工况输入没有模型预期
-        assert "expected" not in by_key[key]
-    assert by_key["inlet_pressure"]["setpoints"]
-
-    leak = {s["key"]: s for s in diagnose(_inject(_real(), gen.leak, ratio=0.04))["curves"]["signals"]}
-    ret = leak["return_flow"]
-    assert ret["affected"] and ret["residual"] < -0.02
-    assert ret["values"][-1] < ret["band_low"][-1]            # 注入之后跑出正常范围下限
-    assert not leak["supply_flow"].get("affected")
+    assert "expected" not in by_key["gear_flow"]   # 输入信号没有预测值
+    bad = {s["key"]: s for s in diagnose(_inject(_real(), gen.k_factor, col=R, ratio=-0.05))["curves"]["signals"]}
+    assert bad["return_flow"]["values"][-1] < bad["return_flow"]["band_low"][-1]
 
 
 # ---------------------------------------------------------------- 流量计
-def test_meter_drift_located_and_confirmed_by_turbine_model():
-    body = diagnose(_inject(_real(), gen.k_factor, col=R, ratio=-0.04))
-    assert body["result"] == "abnormal" and names(body) == ["回油流量1-2 计量偏差"]
-    cause = body["causes"][0]
-    assert cause["confidence"] > 0.8 and "涡轮流量计仿真模型复核" in cause["explanation"]
-    turbine = body["loops"][0]["isolation"]["turbine"]
-    assert [t["meter"] for t in turbine] == [R] and turbine[0]["verdict"] in ("支持", "无明显影响")
-    assert turbine[0]["probability_after"] >= turbine[0]["probability_before"]
-    assert turbine[0]["residual"] == pytest.approx(-0.04, abs=0.01)
+@pytest.mark.parametrize("col,ratio,result,name", [
+    (S, -0.02, "warning", "供油流量1-2 计量偏差（偏低）"),
+    (S, 0.04, "abnormal", "供油流量1-2 计量偏差（偏高）"),
+    (R, 0.04, "abnormal", "回油流量1-2 计量偏差（偏高）"),
+])
+def test_one_meter_bias_is_located(col, ratio, result, name):
+    body = diagnose(_inject(_real(), gen.k_factor, col=col, ratio=ratio))
+    assert body["result"] == result and names(body) == [name]
+    assert "与预测一致" in body["causes"][0]["explanation"]
 
 
-def test_leak_is_told_apart_from_return_meter_by_pressures():
-    leak = diagnose(_inject(_real(), gen.leak, ratio=0.04))
-    assert names(leak) == ["供回油之间泄漏"] and leak["causes"][0]["confidence"] > 0.8
-    meter = diagnose(_inject(_real(), gen.k_factor, col=R, ratio=-0.04))
-    assert names(meter) == ["回油流量1-2 计量偏差"]
+def test_reference_or_both_meters():
+    """两只表同向偏离预测：参照流量计（齿轮流量计）偏差或两只表同时偏差。"""
+    gear = _real()
+    gear[GEAR] = pd.to_numeric(gear[GEAR]) * 1.03
+    assert names(diagnose(gear)) == ["参照流量计偏差或两只流量计同时偏低"]
+    both = diagnose(_inject(_real(), gen.k_factor_many, names=[S, R], ratio=0.04))
+    assert names(both) == ["参照流量计偏差或两只流量计同时偏高"]
 
 
-def test_two_meters_common_mode():
-    body = diagnose(_inject(_real(), gen.k_factor_many, names=gen.FLOWS, ratio=-0.05))
-    assert body["result"] == "abnormal" and names(body) == ["两只流量计同时偏低"]
+def test_mid_test_step_is_reported():
+    body = diagnose(_inject(_real(), gen.k_factor, "step", 0.5, col=R, ratio=-0.05))
+    assert body["result"] in ("warning", "abnormal") and R in body["causes"][0]["name"]
 
 
-def test_mid_test_step_is_judged_on_data_after_the_change():
-    body = diagnose(_inject(_real(), gen.k_factor, "step", 0.5, col=R, ratio=-0.04))
-    assert body["result"] == "abnormal" and names(body) == ["回油流量1-2 计量偏差（中途突变）"]
-    change = body["loops"][0]["isolation"]["change"]
-    assert change["kind"] == "step" and change["onset_s"] == pytest.approx(body["segment"]["duration_s"] / 2, abs=3)
-
-
-def test_gradual_wear_is_reported_as_developing():
-    body = diagnose(_inject(_real(), gen.k_factor, "ramp", col=R, ratio=-0.08))
-    assert names(body)[0] == "回油流量1-2 计量偏差（正在发展）"
-
-
-# ---------------------------------------------------------------- 系统与管路
-def test_pump_output_drop_and_model_modes():
-    df = _inject(_real(), gen.pump_wear, ratio=0.08)
-    body = diagnose(df)
-    assert body["result"] == "abnormal" and names(body) == ["被试泵出力低于预期"]
-    assert any("电传转速信号偏高" in a for a in body["causes"][0]["alternatives"])
-    from pump_test_bench.app.diagnosis.settings import profile
-    ref = diagnose(df, scheme={"bench": {"mode": "reference"}})
+def test_scheme_mode_and_versions():
+    bad = _inject(_real(), gen.k_factor, col=S, ratio=0.04)
+    ref = diagnose(bad, scheme={"model": {"mode": "reference"}})
     assert ref["result"] == "normal" and any(f.get("reference_only") for f in ref["findings"])
-    off = diagnose(df, scheme={"bench": {"mode": "off"}})
-    assert not off["models"][0]["available"] and any(f["title"] == "没有模型参照" for f in off["findings"])
+    off = diagnose(bad, scheme={"model": {"mode": "off"}})
+    assert off["result"] == "normal" and off["models_used"][0]["mode"] == "关闭"
+    missing = diagnose(_real(), scheme={"model": {"version": 99}})
+    assert missing["result"] == "inconclusive" and "v99 不存在" in missing["models_used"][0]["note"]
+    loose = diagnose(_inject(_real(), gen.k_factor, col=S, ratio=-0.02), scheme={"model": {"sigma_warn": 20, "sigma_alarm": 20}})
+    assert loose["result"] == "normal"
 
 
-def test_return_resistance_and_pressure_sensor():
-    clog = diagnose(_inject(_real(), gen.return_resistance, dp=0.02))
-    assert names(clog) == ["回油管路阻力增大"]
-    p5 = diagnose(_inject(_real(), gen.pressure_offset, col=gen.P5, offset=0.012))
-    assert names(p5) == ["P5低压压力 传感器偏差"]
-
-
-def test_supply_section_and_setpoint():
-    clog = diagnose(_inject(_real(), gen.supply_clog, dp=0.06))
-    assert names(clog) == ["供油段压差异常"] and "阻力增大" in clog["causes"][0]["explanation"]
-    assert any("P9" in a for a in clog["causes"][0]["alternatives"])
-    p1 = diagnose(_inject(_real(), gen.inlet_sensor_drift, offset=0.05))
-    assert names(p1) == ["供油段压差异常"] and "P1进口压力 传感器偏高" in p1["causes"][0]["explanation"]
-    off = diagnose(_inject(_real(), gen.inlet_off_setpoint, offset=-0.015))
-    assert names(off) == ["P1进口压力 偏离设定值"]
-
-
-def test_temperature_rise():
-    body = diagnose(_inject(_real(), gen.temp_offset, col=gen.T_RETURN, offset=7.0))
-    assert names(body) == ["温升异常"] and body["causes"][0]["alternatives"]
-
-
-def test_temperature_rise_during_thermal_lag_is_not_judged():
-    from pump_test_bench.app.diagnosis.section_checks import _thermal_lag
-    steady = {"drift": 0.2, "trend": 0, "steady": True, "lag_minutes": 3.0}
-    # 回油比预期冷 8 ℃，正以 3 ℃/min 升温：3 分钟的热惯性内就会追上，是回油温度滞后（加热过程中）
-    lag, r = _thermal_lag({**steady, "return_rate": 3.0}, -8.0)
-    assert lag and r == 0.0
-    # 升温慢（1 ℃/min）：只扣除 3 ℃，其余 5 ℃ 仍判断
-    lag, r = _thermal_lag({**steady, "return_rate": 1.0}, -8.0)
-    assert lag and r == pytest.approx(-5.0)
-    # 回油温度不变，或离预期越来越远：全部判断
-    assert _thermal_lag({**steady, "return_rate": 0.0}, -8.0) == ("", -8.0)
-    assert _thermal_lag({**steady, "return_rate": -3.0}, -8.0) == ("", -8.0)
-    # 段内供油温度在 33–42 ℃ 之间来回波动：只计段内任何一个供油温度都解释不了的部分
-    swing = {"drift": 9.0, "trend": 0, "steady": False, "supply_min": 33.0, "supply_max": 42.0, "supply_mean": 38.0,
-             "return_rate": -0.05, "lag_minutes": 3.0}
-    assert _thermal_lag(swing, -4.0) == ("", 0.0)
-    assert _thermal_lag(swing, -7.0) == ("", -2.0)
-    # 供油温度持续上升 4 ℃：回油偏冷不判断，偏热照常判断
-    rising = {"drift": 4.0, "trend": 1, "steady": False, "lag_minutes": 3.0}
-    assert _thermal_lag(rising, -6.0)[1] == 0.0 and _thermal_lag(rising, 6.0) == ("", 6.0)
-
-
-# ---------------------------------------------------------------- 单信号自检
 def test_sensor_faults_are_excluded_from_comparison():
     frozen = diagnose(_inject(_real(), gen.freeze, "step", col=R))
     assert names(frozen) == ["回油流量1-2 流量计读数冻结"]
     dropout = diagnose(_inject(_real(), gen.drop_zero, "step", 0.5, col=S))
     assert names(dropout) == ["供油流量1-2 流量计信号中断"] and dropout["segment"]["duration_s"] > 25
-    broken = diagnose(_inject(_real(), gen.temp_open, "step", 0.3, col=gen.T_RETURN))
-    assert names(broken) == ["回油温度1-1 温度传感器故障"]
+    broken = diagnose(_inject(_real(), gen.temp_open, "step", 0.3, col=gen.T_SUPPLY))
+    assert names(broken)[0] == "供油温度1-2 温度传感器故障"
 
 
 def test_noise_and_spikes_are_warnings():
@@ -213,10 +149,10 @@ def test_noise_and_spikes_are_warnings():
     assert spiky["result"] == "warning" and names(spiky) == ["供油流量1-2 读数毛刺"]
 
 
-# ---------------------------------------------------------------- 无法判定与退化
+# ---------------------------------------------------------------- 无法判定
 def test_no_flow_is_inconclusive_and_missing_columns_are_errors():
     df = _real()
-    for col in ("供油流量1-1", "供油流量1-2", "回油流量1-1", "回油流量1-2", "齿轮流量计"):
+    for col in ("供油流量1-1", "供油流量1-2", "回油流量1-1", "回油流量1-2", GEAR, gen.MASS):
         df[col] = 0.0
     body = diagnose(df)
     assert body["result"] == "inconclusive" and body["summary"] == "无法判定：没有流量"
@@ -224,28 +160,49 @@ def test_no_flow_is_inconclusive_and_missing_columns_are_errors():
         diagnose(_real().drop(columns=[S, R]))
 
 
+def test_missing_reference_is_inconclusive():
+    body = diagnose(_real().drop(columns=[GEAR]))
+    assert body["result"] == "inconclusive"
+    assert any("缺少输入" in f["detail"] for f in body["findings"])
+
+
 def test_no_steady_segment_is_inconclusive():
-    """工况来回调整（流量每 3 秒在 ±3% 之间切换，各信号按物理关系跟着变）：找不到稳定段，没有明确故障 → 无法判定。"""
+    """工况来回调整（流量每 3 秒在 ±3% 之间切换）：找不到稳定段，没有明确故障 → 无法判定。"""
     df = _real()
     t = np.arange(len(df)) / 100
     k = np.where((t // 3) % 2 == 0, 1.03, 0.97)
-    for c in gen.FLOWS + [gen.MASS]:
+    for c in gen.FLOWS + [gen.MASS, GEAR]:
         df[c] = pd.to_numeric(df[c]) * k
-    for c in (gen.P5, gen.P6):
-        df[c] = pd.to_numeric(df[c]) * k ** gen.OUTLET_EXP
     body = diagnose(df)
     assert not body["segment"]["found"]
     assert body["result"] == "inconclusive" and body["summary"] == "无法判定：没有稳定工况"
 
 
-def test_without_model_only_two_meters_are_compared():
-    healthy = diagnose(_real(), sims=None)
-    assert healthy["result"] == "normal" and any(f["title"] == "没有模型参照" for f in healthy["findings"])
-    body = diagnose(_inject(_real(), gen.k_factor, col=R, ratio=-0.05), sims=None)
-    assert body["result"] == "abnormal" and names(body) == ["两只流量计不一致"]
+# ---------------------------------------------------------------- 训练
+def test_training_counts_identical_files_once(tmp_path):
+    """内容相同的数据文件只算一次；带燃油密度列的那份优先；结构按交叉验证选择。"""
+    from pump_test_bench.app.diagnosis import model503 as m5
+    from pump_test_bench.tests.conftest import REPO_ROOT
+    a = REPO_ROOT / "标准台性能录取数据" / "标准台性能录取数据" / "36-38摄氏度"
+    c = REPO_ROOT / "25标准台性能录取数据" / "36-38摄氏度"
+    model = m5.train([a, c])
+    st = model["data_stats"]
+    assert st["files"] == 30 and st["duplicates"] == 15 and model["samples"] == 15
+    assert not model["density_derived"] and all(f.startswith("36-38摄氏度/") for f in model["sample_files"])
+    for col, m in model["outputs"].items():
+        assert m["terms"][0] == "q" and m["sigma"] < 0.01, col
+    info = m5.describe(model)
+    assert [o["column"] for o in info["outputs"]] == [S, R] and len(info["inputs"]) == 9
 
 
-# ---------------------------------------------------------------- 历史与基准
+def test_default_model_accuracy():
+    from pump_test_bench.app.diagnosis import model503 as m5
+    m = json_copy(m5.versions()[-1])
+    assert m["builtin"] and m["samples"] >= 50
+    assert m["outputs"][S]["sigma"] < 0.005 and m["outputs"][R]["sigma"] < 0.01
+
+
+# ---------------------------------------------------------------- 历史与扩展
 def test_consistent_long_term_drift_becomes_warning():
     from pump_test_bench.app.diagnosis.history import analyze_history, apply_history
     cfg = load_config()
@@ -258,6 +215,49 @@ def test_consistent_long_term_drift_becomes_warning():
     assert current["result"] == "warning" and "长期漂移" in current["causes"][0]["name"]
 
 
+def test_diagnosis_plugins_extend_without_engine_changes():
+    """扩展插件：分析器的发现参与结论与原因；推理器（如大模型智能体）给出独立意见；插件出错不影响诊断。"""
+    from pump_test_bench.app.core.report import build_report, render_docx
+    from pump_test_bench.app.diagnosis import plugins
+    from pump_test_bench.app.diagnosis.checks import WARNING, finding
+
+    class VibrationCheck(plugins.Analyzer):
+        name, label = "test_vibration", "振动检查（测试）"
+
+        def analyze(self, ctx):
+            means = ctx.segment_means()
+            assert "电传实际转速" in means  # 插件能拿到稳定段数据
+            return [finding("vibration", WARNING, "振动偏大", "振动传感器1-1 偏大（测试）", "振动传感器1-1", "振动传感器1-1")]
+
+    class Agent(plugins.Reasoner):
+        name, label = "test_agent", "智能体（测试）"
+
+        def review(self, report, ctx):
+            return {"title": "综合判断", "summary": f"规则结论：{report['summary']}", "suggestions": ["复查振动"]}
+
+    class Broken(plugins.Reasoner):
+        name, label = "test_broken", "出错的插件"
+
+        def review(self, report, ctx):
+            raise RuntimeError("服务不可用")
+
+    for p in (VibrationCheck(), Agent(), Broken()):
+        (plugins.register_analyzer if isinstance(p, plugins.Analyzer) else plugins.register_reasoner)(p)
+    try:
+        body = diagnose_frame(_real())
+        assert body["result"] == "warning"
+        assert any(c["name"].startswith("振动传感器1-1") for c in body["causes"])
+        reviews = {r["name"]: r for r in body["reviews"]}
+        assert reviews["test_agent"]["status"] == "done" and reviews["test_agent"]["summary"].startswith("规则结论：预警")
+        assert reviews["test_broken"]["status"] == "error" and "服务不可用" in reviews["test_broken"]["error"]
+        report = build_report({"task_id": "t", "file_name": "a.txt", "mode": "manual"}, body, operator="tester")
+        assert render_docx(report)
+    finally:
+        for n in ("test_vibration", "test_agent", "test_broken"):
+            plugins.unregister(n)
+    assert "reviews" not in diagnose_frame(_real())
+
+
 def test_baseline_estimates_noise_levels():
     from pump_test_bench.app.diagnosis.baseline import build_baseline
     files = sorted((HEALTHY / "36-38摄氏度").glob("*.txt"))
@@ -268,6 +268,8 @@ def test_baseline_estimates_noise_levels():
 
 
 # ---------------------------------------------------------------- 仿真模型与扩展
+
+
 def test_amesim_model_adapter_with_fake_client():
     """AMESim 适配：按配置设置参数、运行、取末段稳态均值（用假客户端，不需要 AMESim）。"""
     from pump_test_bench.app.simulation.config import load_model_cfg
@@ -302,52 +304,6 @@ def test_amesim_model_adapter_with_fake_client():
 def json_copy(d):
     import json
     return json.loads(json.dumps(d))
-
-
-def test_diagnosis_plugins_extend_without_engine_changes():
-    """扩展插件：分析器的发现参与结论与原因；推理器（如大模型智能体）给出独立意见；插件出错不影响诊断。"""
-    from pump_test_bench.app.core.report import build_report, render_docx
-    from pump_test_bench.app.diagnosis import plugins
-    from pump_test_bench.app.diagnosis.checks import WARNING, finding
-
-    class VibrationCheck(plugins.Analyzer):
-        name, label = "test_vibration", "振动检查（测试）"
-
-        def analyze(self, ctx):
-            means = ctx.segment_means()
-            assert "电传实际转速" in means and ctx.sims  # 插件能拿到稳定段数据与仿真模型
-            return [finding("vibration", WARNING, "振动偏大", "振动传感器1-1 偏大（测试）", "振动传感器1-1", "振动传感器1-1")]
-
-    class Agent(plugins.Reasoner):
-        name, label = "test_agent", "智能体（测试）"
-
-        def review(self, report, ctx):
-            bench = next(c for c, _ in ctx.sims if c["id"] == "bench")
-            cond = {i["name"]: 1 for i in bench["inputs"]}
-            assert ctx.model_expected("bench", {**cond, "电传转速": 2000, "进口压力": 0.15, "油温": 36})
-            return {"title": "综合判断", "summary": f"规则结论：{report['summary']}", "suggestions": ["复查振动"]}
-
-    class Broken(plugins.Reasoner):
-        name, label = "test_broken", "出错的插件"
-
-        def review(self, report, ctx):
-            raise RuntimeError("服务不可用")
-
-    for p in (VibrationCheck(), Agent(), Broken()):
-        (plugins.register_analyzer if isinstance(p, plugins.Analyzer) else plugins.register_reasoner)(p)
-    try:
-        body = diagnose_frame(_real())
-        assert body["result"] == "warning"
-        assert any(c["name"].startswith("振动传感器1-1") for c in body["causes"])
-        reviews = {r["name"]: r for r in body["reviews"]}
-        assert reviews["test_agent"]["status"] == "done" and reviews["test_agent"]["summary"].startswith("规则结论：预警")
-        assert reviews["test_broken"]["status"] == "error" and "服务不可用" in reviews["test_broken"]["error"]
-        report = build_report({"task_id": "t", "file_name": "a.txt", "mode": "manual"}, body, operator="tester")
-        assert render_docx(report)
-    finally:
-        for n in ("test_vibration", "test_agent", "test_broken"):
-            plugins.unregister(n)
-    assert "reviews" not in diagnose_frame(_real())
 
 
 def test_builtin_formula_fits_coefficients_from_data():

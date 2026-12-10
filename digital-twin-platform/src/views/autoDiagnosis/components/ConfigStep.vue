@@ -75,18 +75,6 @@
             </el-form-item>
           </el-col>
         </el-row>
-        <el-row :gutter="20">
-          <el-col :span="24">
-            <el-form-item label="被试件">
-              <el-select v-model="localConfig.specimenId" clearable filterable placeholder="自动识别（按数据目录；实时模式按在台被试件）" style="width: 100%">
-                <el-option v-for="s in specimens" :key="s.id" :label="s.name" :value="s.id">
-                  <span>{{ s.name }}</span>
-                  <span class="opt-state">{{ s.state_text }}{{ s.model_code ? ' · ' + s.model_code : '' }}</span>
-                </el-option>
-              </el-select>
-            </el-form-item>
-          </el-col>
-        </el-row>
         <div class="form-tip">
           <template v-if="localConfig.diagnosisMode === 'realtime'">
             <i class="el-icon-info"></i> 实时监控模式：持续监控文件夹，新文件出现时自动诊断
@@ -113,7 +101,7 @@
           : '保存的方案也用于实时监控；不保存只对本次选择的文件生效。' }}
       </div>
       <div v-if="!schemeOptions" class="sim-info">正在读取诊断方案...</div>
-      <scheme-editor v-else v-model="localConfig.scheme" :options="schemeOptions" />
+      <scheme-editor v-else v-model="localConfig.scheme" :options="schemeOptions" :name="schemeName" />
     </el-card>
 
     <div class="action-bar">
@@ -127,7 +115,7 @@
 
 <script>
 import { getDataDirs } from '@/api/files'
-import { getAdaptiveStatus, getScheme, saveScheme } from '@/api/adaptive'
+import { getScheme, saveScheme } from '@/api/model503'
 import SchemeEditor from '@/components/SchemeEditor'
 
 /** 与键的顺序无关的序列化：比较方案是否改过 */
@@ -152,17 +140,17 @@ export default {
       savedScheme: null,
       defaultScheme: null,
       savingScheme: false,
-      specimens: []
+      schemeName: ''
     }
   },
   created() {
-    getAdaptiveStatus().then(st => { this.specimens = st.specimens || [] }).catch(() => {})
     getScheme().then(st => {
       if (!this.localConfig.scheme) this.$set(this.localConfig, 'scheme', JSON.parse(JSON.stringify(st.scheme)))
       this.savedScheme = st.scheme
       this.defaultScheme = st.default
       this.schemeOptions = st.options
-    }).catch(() => { this.schemeOptions = { bench: [], specimen: [] } })
+      this.schemeName = st.name
+    }).catch(() => { this.schemeOptions = { version: [] } })
   },
   computed: {
     schemeChanged() {
@@ -214,12 +202,6 @@ export default {
 <style scoped>
 .scheme-head { display: flex; align-items: center; gap: 8px; }
 .scheme-actions { margin-left: auto; }
-.opt-state {
-  float: right;
-  color: #8492a6;
-  font-size: 12px;
-  margin-left: 12px;
-}
 .sim-info {
   font-size: 13px;
   color: #606266;

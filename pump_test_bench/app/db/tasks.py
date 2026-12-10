@@ -78,8 +78,6 @@ def init_db() -> None:
         if "specimen_id" not in cols:   # 旧数据库：增加被试件列
             conn.execute("ALTER TABLE diagnosis_tasks ADD COLUMN specimen_id TEXT")
         _migrate_legacy(conn)
-    from pump_test_bench.app.adaptive import store as adaptive_store
-    adaptive_store.init_db()
 
 
 LEGACY_DB_NAME = "your_database_file.db"
@@ -151,7 +149,7 @@ def new_task_id() -> str:
 
 
 def create_task(path: str, file_name: str, mode: str, specimen_id: Optional[str] = None) -> Dict:
-    """specimen_id：指定被试件（不指定时诊断时按目录、在台被试件识别）。"""
+    """创建诊断任务（specimen_id 列保留给旧数据，不再使用）。"""
     if mode not in MODES:
         raise ValueError(f"mode 只能是 {', '.join(MODES)}")
     now = _now_ms()

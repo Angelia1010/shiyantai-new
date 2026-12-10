@@ -4,7 +4,7 @@ import time
 import pytest
 
 from pump_test_bench.app.diagnosis.engine import ALGORITHM_VERSION
-from pump_test_bench.tests.conftest import SAMPLE_XLSX
+from pump_test_bench.tests.conftest import REPO_ROOT, SAMPLE_XLSX
 
 
 @pytest.fixture()
@@ -420,3 +420,42 @@ def test_formula_preview_and_derived(task_client, env, token):
     assert next(m for m in st["models"] if m["id"] == "turbine_large")["table"]["stale"]  # 换算改了，需要重建
     assert task_client.put("/simulation/derived", headers=auth(token),
                            json={"items": [{"name": "不存在", "scale": 1}]}).status_code == 400
+
+
+def test_model503_endpoints(task_client, env, token):
+    import shutil as sh
+    src = REPO_ROOT / "25标准台性能录取数据"
+    dst = env / "train"
+    for f in sorted(src.rglob("S*.txt"))[::3]:
+        (dst / f.parent.name).mkdir(parents=True, exist_ok=True)
+        sh.copy(f, dst / f.parent.name / f.name)
+
+    st = task_client.get("/model503", headers=auth(token)).get_json()
+    assert st["model"]["model"]["builtin"] and st["versions"][0]["active"]
+    assert {o["column"] for o in st["model"]["outputs"]} == {"供油流量1-2", "回油流量1-2"}
+
+    sch = task_client.get("/diagnosis/scheme", headers=auth(token)).get_json()
+    assert sch["scheme"]["model"]["version"] == "active"
+    assert [o["value"] for o in sch["options"]["version"]] == ["active", 0]
+
+    assert task_client.post("/model503/train", headers=auth(token), json={"dirs": []}).status_code == 400
+    r = task_client.post("/model503/train", headers=auth(token), json={"dirs": ["train"]})
+    assert r.status_code == 202
+    for _ in range(300):
+        job = task_client.get("/model503", headers=auth(token)).get_json()["job"]
+        if job["state"] != "running":
+            break
+        time.sleep(0.2)
+    assert job["state"] == "done", job
+    st = task_client.get("/model503", headers=auth(token)).get_json()
+    assert st["model"]["model"]["version"] == 1 and st["model"]["model"]["samples"] >= 15
+    assert [v["version"] for v in st["versions"] if v["active"]] == [1]
+
+    r = task_client.put("/diagnosis/scheme", headers=auth(token), json={"model": {"version": 0, "mode": "reference"}})
+    assert r.status_code == 200 and r.get_json()["scheme"]["model"]["version"] == 0
+    assert task_client.put("/diagnosis/scheme", headers=auth(token), json={"model": {"mode": "xx"}}).status_code == 400
+
+    assert task_client.post("/model503/activate", headers=auth(token), json={"version": 0}).status_code == 200
+    assert task_client.post("/model503/activate", headers=auth(token), json={"version": 9}).status_code in (400, 404)
+    st = task_client.get("/model503", headers=auth(token)).get_json()
+    assert st["model"]["model"]["version"] == 0

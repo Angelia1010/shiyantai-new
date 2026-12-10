@@ -1,0 +1,363 @@
+{
+  "_说明": "503 标准试验台诊断模型：9 个输入信号 → 供油流量1-2、回油流量1-2 的预测值；预测值与采集值的偏差用于判断两只涡轮流量计。预测形式：流量计读数 = 齿轮流量计 × exp(f(输入))，f 的结构在 candidates 中按交叉验证选择（项名见 adaptive/regression.py：单个字母为变量，x2 为平方，ab 为乘积）。",
+  "name": "503 标准试验台诊断模型",
+  "variables": {
+    "q": {
+      "column": "齿轮流量计",
+      "transform": "log",
+      "label": "ln 齿轮流量计"
+    },
+    "d": {
+      "column": "燃油密度",
+      "label": "油液密度"
+    },
+    "s": {
+      "column": "供油温度1-2",
+      "label": "供油温度1-2"
+    },
+    "b": {
+      "column": "P9控制腔压力",
+      "label": "P9控制腔压力"
+    },
+    "a": {
+      "column": "P1进口压力",
+      "label": "P1进口压力"
+    },
+    "r": {
+      "column": "回油温度1-1",
+      "label": "回油温度1-1"
+    },
+    "m": {
+      "column": "回油质量流量2",
+      "transform": "log_volume",
+      "label": "ln(回油质量流量 ÷ 油液密度)"
+    },
+    "c": {
+      "column": "P5低压压力",
+      "label": "P5低压压力"
+    },
+    "e": {
+      "column": "P6定压压力",
+      "label": "P6定压压力"
+    }
+  },
+  "reference": "齿轮流量计",
+  "density": {
+    "column": "燃油密度",
+    "_说明": "数据中没有燃油密度列时，按 回油质量流量2 ÷ 齿轮流量计 计算（kg/m³）"
+  },
+  "outputs": [
+    {
+      "column": "供油流量1-2",
+      "label": "供油流量预测值",
+      "component": "供油流量计1",
+      "candidates": [
+        [
+          "q"
+        ],
+        [
+          "q",
+          "s"
+        ],
+        [
+          "q",
+          "q2",
+          "s"
+        ],
+        [
+          "q",
+          "q2",
+          "s",
+          "qs"
+        ],
+        [
+          "q",
+          "q2",
+          "s",
+          "qs",
+          "d"
+        ],
+        [
+          "q",
+          "q2",
+          "s",
+          "qs",
+          "d",
+          "a",
+          "b"
+        ],
+        [
+          "q",
+          "q2",
+          "s",
+          "qs",
+          "r",
+          "d",
+          "a",
+          "b",
+          "c",
+          "e",
+          "m"
+        ]
+      ]
+    },
+    {
+      "column": "回油流量1-2",
+      "label": "回油流量预测值",
+      "component": "回油流量计1",
+      "candidates": [
+        [
+          "q"
+        ],
+        [
+          "q",
+          "r"
+        ],
+        [
+          "q",
+          "q2",
+          "r"
+        ],
+        [
+          "q",
+          "q2",
+          "r",
+          "qr"
+        ],
+        [
+          "q",
+          "q2",
+          "r",
+          "qr",
+          "d"
+        ],
+        [
+          "q",
+          "q2",
+          "r",
+          "qr",
+          "d",
+          "c",
+          "e"
+        ],
+        [
+          "q",
+          "q2",
+          "s",
+          "r",
+          "qr",
+          "d",
+          "a",
+          "b",
+          "c",
+          "e",
+          "m"
+        ]
+      ]
+    }
+  ],
+  "training": {
+    "dirs": [
+      "标准台性能录取数据",
+      "标准台性能录取数据被试件2",
+      "25标准台性能录取数据"
+    ],
+    "tolerance": 0.15,
+    "temperature_bin": 5.0,
+    "min_samples": 12,
+    "_说明": "tolerance：更简单的结构误差不超过最小误差的 (1+tolerance) 倍时取更简单的；内容完全相同的数据文件只算一次"
+  },
+  "quality": {
+    "min_duration_s": 15.0,
+    "max_temperature_drift": 6.0,
+    "min_flow": 20.0
+  },
+  "thresholds": {
+    "meter": [
+      0.015,
+      0.03
+    ],
+    "common": [
+      0.025,
+      0.04
+    ],
+    "_说明": "meter：单只流量计偏差的工程阈值（预警、异常）；common：两只流量计同时偏差的工程阈值。实际阈值 = max(工程阈值, 倍数 × 正常离散)"
+  },
+  "k": [
+    4.0,
+    7.0
+  ],
+  "sigma_floor": 0.0025,
+  "max_extrapolation": 0.25,
+  "signals": [
+    {
+      "key": "fuel_density",
+      "column": "燃油密度",
+      "label": "油液密度",
+      "unit": "kg/m³",
+      "kind": "density",
+      "component": "工作介质",
+      "position": "回油质量流量计（密度输出）",
+      "checks": [
+        "stuck",
+        "frozen",
+        "range"
+      ]
+    },
+    {
+      "key": "supply_temperature",
+      "column": "供油温度1-2",
+      "label": "供油温度1-2",
+      "unit": "℃",
+      "kind": "temperature",
+      "component": "供油管路",
+      "position": "供油流量计处",
+      "checks": [
+        "stuck",
+        "frozen",
+        "range",
+        "spike"
+      ]
+    },
+    {
+      "key": "supply_flow",
+      "column": "供油流量1-2",
+      "label": "供油流量1-2",
+      "unit": "L/h",
+      "kind": "flow",
+      "component": "供油管路",
+      "position": "供油管路",
+      "checks": [
+        "stuck",
+        "frozen",
+        "range",
+        "dropout",
+        "noise",
+        "spike"
+      ]
+    },
+    {
+      "key": "gear_flow",
+      "column": "齿轮流量计",
+      "label": "齿轮流量计",
+      "unit": "L/h",
+      "kind": "flow",
+      "component": "供油管路",
+      "position": "供油回路（参照流量）",
+      "checks": [
+        "stuck",
+        "frozen",
+        "range",
+        "dropout",
+        "noise",
+        "spike"
+      ]
+    },
+    {
+      "key": "control_pressure",
+      "column": "P9控制腔压力",
+      "label": "P9控制腔压力",
+      "unit": "MPa",
+      "kind": "pressure",
+      "component": "供油管路",
+      "position": "增压泵出口、供油流量计前",
+      "checks": [
+        "stuck",
+        "frozen",
+        "range",
+        "spike"
+      ]
+    },
+    {
+      "key": "inlet_pressure",
+      "column": "P1进口压力",
+      "label": "P1进口压力",
+      "unit": "MPa",
+      "kind": "pressure",
+      "component": "供油管路",
+      "position": "被试泵进口",
+      "checks": [
+        "range"
+      ]
+    },
+    {
+      "key": "return_temperature",
+      "column": "回油温度1-1",
+      "label": "回油温度1-1",
+      "unit": "℃",
+      "kind": "temperature",
+      "component": "回油管路",
+      "position": "回油流量计处",
+      "checks": [
+        "stuck",
+        "frozen",
+        "range",
+        "spike"
+      ]
+    },
+    {
+      "key": "return_flow",
+      "column": "回油流量1-2",
+      "label": "回油流量1-2",
+      "unit": "L/h",
+      "kind": "flow",
+      "component": "回油流量计1",
+      "position": "回油管路",
+      "checks": [
+        "stuck",
+        "frozen",
+        "range",
+        "dropout",
+        "noise",
+        "spike"
+      ]
+    },
+    {
+      "key": "return_mass_flow",
+      "column": "回油质量流量2",
+      "label": "回油质量流量",
+      "unit": "kg/h",
+      "kind": "flow",
+      "component": "回油管路",
+      "position": "回油回路（质量流量计）",
+      "checks": [
+        "stuck",
+        "frozen",
+        "range",
+        "dropout",
+        "noise",
+        "spike"
+      ]
+    },
+    {
+      "key": "outlet_pressure",
+      "column": "P5低压压力",
+      "label": "P5低压压力",
+      "unit": "MPa",
+      "kind": "pressure",
+      "component": "回油管路",
+      "position": "被试泵出口",
+      "checks": [
+        "stuck",
+        "frozen",
+        "range",
+        "spike"
+      ]
+    },
+    {
+      "key": "back_pressure",
+      "column": "P6定压压力",
+      "label": "P6定压压力",
+      "unit": "MPa",
+      "kind": "pressure",
+      "component": "回油管路",
+      "position": "回油流量计后、油箱前",
+      "checks": [
+        "stuck",
+        "frozen",
+        "range",
+        "spike"
+      ]
+    }
+  ]
+}

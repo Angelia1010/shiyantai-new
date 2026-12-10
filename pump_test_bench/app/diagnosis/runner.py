@@ -44,35 +44,8 @@ def run_task_diagnosis(task: Dict, path: Path, operator: str, density: Optional[
 
 def diagnose_and_learn(task: Dict, df, density: Optional[float] = None, models: Optional[Dict] = None,
                        learn: bool = True, scheme: Optional[Dict] = None) -> Dict:
-    """确定被试件（目录没有对应档案时按目录名新建）→ 诊断 → 样本入库与自主学习。
-    学习出错不影响诊断结果。"""
-    from pump_test_bench.app.adaptive import learning
-    from pump_test_bench.app.diagnosis import scheme as scheme_mod
-    specimen_id = task.get("specimen_id") or scheme_mod.pinned_specimen(scheme_mod.effective(scheme))
-    try:
-        specimen_id = learning.prepare(specimen_id, task.get("path"), task.get("file_name"), task.get("mode"))
-    except ValueError:
-        raise
-    except Exception:
-        logger.exception("确定被试件失败（按未指定被试件诊断）")
-    # 任务没有指定被试件时不当作“指定”传入：诊断按同样的规则再识别一次，报告里写明是怎么识别的（目录 / 在台被试件）
-    body = diagnose_frame(df, density, load_baseline(), profile=diag_settings.profile(models),
-                          specimen=task.get("specimen_id") or None,
-                          task_path=task.get("path"), file_name=task.get("file_name"), mode=task.get("mode"),
-                          scheme=scheme)
-    if specimen_id and task.get("task_id") and specimen_id != task.get("specimen_id"):
-        try:
-            repo.set_specimen(task["task_id"], specimen_id)
-        except Exception:
-            logger.exception("记录任务的被试件失败")
-    if learn and specimen_id:
-        try:
-            file = f"{task.get('path', '')}/{task.get('file_name', '')}"
-            body["learning"] = learning.ingest(df, load_config(), specimen_id, file, task.get("task_id"),
-                                               body.get("result"), body=body)
-        except Exception:
-            logger.exception("样本入库/自主学习失败（不影响诊断结果）")
-    return body
+    """诊断一份数据（503 标准试验台诊断模型）。模型由“诊断模型”页用正常数据训练，诊断时不自动学习。"""
+    return diagnose_frame(df, density, load_baseline(), scheme=scheme)
 
 
 # 历史分为两类分别统计：试验台实时数据（自动诊断、实时诊断）与手动选择的文件（可能是旧数据或故障注入数据）
