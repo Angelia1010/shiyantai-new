@@ -439,6 +439,13 @@ def test_model503_endpoints(task_client, env, token):
     assert [o["value"] for o in sch["options"]["version"]] == ["active", 0]
 
     assert task_client.post("/model503/train", headers=auth(token), json={"dirs": []}).status_code == 400
+    assert task_client.post("/model503/train", headers=auth(token), json={"dirs": [], "include_collected": True}).status_code == 202
+    for _ in range(100):
+        job = task_client.get("/model503", headers=auth(token)).get_json()["job"]
+        if job["state"] != "running":
+            break
+        time.sleep(0.1)
+    assert job["state"] == "failed" and "没有可用的数据" in job["message"]   # 还没有收集到数据
     r = task_client.post("/model503/train", headers=auth(token), json={"dirs": ["train"]})
     assert r.status_code == 202
     for _ in range(300):
@@ -448,8 +455,12 @@ def test_model503_endpoints(task_client, env, token):
         time.sleep(0.2)
     assert job["state"] == "done", job
     st = task_client.get("/model503", headers=auth(token)).get_json()
-    assert st["model"]["model"]["version"] == 1 and st["model"]["model"]["samples"] >= 15
-    assert [v["version"] for v in st["versions"] if v["active"]] == [1]
+    v1 = next(v for v in st["versions"] if v["version"] == 1)
+    assert v1["samples"] >= 15 and v1["comparison"]["against"] == 0 and "误差" in job["message"]
+    assert (v1["active"], job["activated"]) == (v1["comparison"]["better"],) * 2, (v1, job)
+    assert task_client.post("/model503/activate", headers=auth(token), json={"version": 1}).status_code == 200
+    assert st["collected"]["count"] == 0
+    assert task_client.delete("/model503/collected", headers=auth(token)).get_json() == {"cleared": 0}
 
     r = task_client.put("/diagnosis/scheme", headers=auth(token), json={"model": {"version": 0, "mode": "reference"}})
     assert r.status_code == 200 and r.get_json()["scheme"]["model"]["version"] == 0

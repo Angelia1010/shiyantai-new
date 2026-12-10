@@ -3,15 +3,21 @@ import request from '@/utils/request'
 /**
  * 503 标准试验台诊断模型：{ model: { name, inputs, reference, outputs: [{ column, label, structure, inputs_used,
  *   cv_error, noise, candidates, outliers }], model: { version, created, samples, data_dirs, data_stats, rejected, ... } },
- *   versions: [{ version, created, samples, builtin, active, data_dirs, errors }], job, default_dirs }
+ *   versions: [{ version, created, samples, builtin, active, data_dirs, errors, comparison }], job, default_dirs,
+ *   collected: { count, enabled, temperature_range, first, last } }
  */
 export function getModel503() {
   return request({ url: '/api/task/model503', method: 'get' })
 }
 
-/** 后台训练：dirs = 训练数据目录 */
-export function trainModel503(dirs) {
-  return request({ url: '/api/task/model503/train', method: 'post', data: { dirs } })
+/** 后台训练：dirs = 训练数据目录，includeCollected = 加入自动收集的诊断正常数据；误差不比启用版本差时自动启用 */
+export function trainModel503(dirs, includeCollected) {
+  return request({ url: '/api/task/model503/train', method: 'post', data: { dirs, include_collected: !!includeCollected } })
+}
+
+/** 清空自动收集的诊断正常数据 */
+export function clearCollected() {
+  return request({ url: '/api/task/model503/collected', method: 'delete' })
 }
 
 export function activateModel503(version) {

@@ -327,3 +327,31 @@ def test_builtin_formula_fits_coefficients_from_data():
     assert out["assessment"]["cv_error"] < 0.005
     with pytest.raises(ValueError, match="系数表"):
         validate_model({**cfg, "outputs": [{**cfg["outputs"][0], "formula": {"expression": "a * m"}}]})
+
+
+def test_model503_collects_normal_data(env):
+    """诊断正常的数据自动收集（按内容去重）；有故障的不收；训练时可加入，并与启用版本对比。"""
+    from pump_test_bench.app.core.data_reader import read_table
+    from pump_test_bench.app.diagnosis import model503 as m5
+    from pump_test_bench.app.diagnosis.runner import diagnose_and_learn
+    from pump_test_bench.tests.conftest import REPO_ROOT
+    files = sorted((REPO_ROOT / "25标准台性能录取数据").rglob("S*.txt"))
+    task = {"task_id": "1", "path": "data/25", "file_name": files[0].name}
+    _, df = read_table(files[0])
+    assert diagnose_and_learn(task, df)["result"] == "normal"
+    diagnose_and_learn(task, df)
+    assert m5.collected_summary()["count"] == 1
+    bad = df.copy()
+    bad["供油流量1-2"] = pd.to_numeric(bad["供油流量1-2"], errors="coerce") * 1.04
+    assert diagnose_and_learn(task, bad)["result"] != "normal"
+    assert m5.collected_summary()["count"] == 1
+    for f in files[1:40:3]:
+        _, d = read_table(f)
+        diagnose_and_learn({"task_id": "2", "path": "x", "file_name": f.name}, d)
+    n = m5.collected_summary()["count"]
+    assert n >= 12
+    model = m5.train([], include_collected=True)
+    assert model["samples"] == n and model["data_stats"]["collected"] == n
+    cmp_ = model["comparison"]
+    assert cmp_["against"] == 0 and len(cmp_["rows"]) == 2 and all(r["old"] for r in cmp_["rows"])
+    assert m5.clear_collected() == n and m5.collected_summary()["count"] == 0

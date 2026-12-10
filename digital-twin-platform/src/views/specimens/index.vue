@@ -61,6 +61,22 @@
             <tr v-for="i in info.inputs || []" :key="i.column"><td>{{ i.column }}</td><td>{{ i.label }}</td></tr>
           </table>
         </el-card>
+        <el-card shadow="never" class="gap">
+          <div slot="header" class="card-head">
+            <span class="card-title">诊断正常的数据</span>
+            <el-button v-if="collected.count" type="text" size="small" @click="clear">清空</el-button>
+          </div>
+          <div class="collected">
+            <b>{{ collected.count || 0 }}</b> 个
+            <span v-if="collected.temperature_range" class="muted">
+              · 供油温度 {{ num(collected.temperature_range[0], 1) }} ~ {{ num(collected.temperature_range[1], 1) }} ℃
+            </span>
+          </div>
+          <div class="muted">
+            诊断结论为正常、两只流量计与预测值偏差都在 1% 以内的数据会自动收集（相同数据只计一次），重新训练时可以选择加入。
+            <template v-if="collected.last">最近一次：{{ collected.last }}</template>
+          </div>
+        </el-card>
         <el-card v-if="meta" shadow="never" class="gap">
           <div slot="header" class="card-title">训练数据</div>
           <dl class="facts">
@@ -68,6 +84,9 @@
             <template v-if="meta.data_stats">
               <dt>读取文件</dt><dd>{{ meta.data_stats.files }} 个</dd>
               <dt>重复数据</dt><dd>{{ meta.data_stats.duplicates }} 个（内容相同，只计一次）</dd>
+              <template v-if="meta.data_stats.collected != null">
+                <dt>诊断正常的数据</dt><dd>{{ meta.data_stats.collected }} 个</dd>
+              </template>
               <dt>无法读取</dt><dd>{{ meta.data_stats.unreadable }} 个</dd>
               <dt>不合格</dt><dd>{{ meta.data_stats.rejected }} 个</dd>
             </template>
@@ -102,6 +121,16 @@
             <span v-for="(v, k) in row.errors" :key="k" class="errs">{{ k }} {{ pct(v) }}</span>
           </template>
         </el-table-column>
+        <el-table-column label="与旧版本对比" min-width="230">
+          <template slot-scope="{ row }">
+            <template v-if="row.comparison">
+              <div v-for="c in row.comparison.rows" :key="c.column" :class="['cmp', { worse: !c.ok }]">
+                {{ c.column }} {{ pct(c.new) }}（v{{ row.comparison.against }} {{ pct(c.old) }}）
+              </div>
+            </template>
+            <span v-else class="muted">—</span>
+          </template>
+        </el-table-column>
         <el-table-column label="训练数据" min-width="220" show-overflow-tooltip>
           <template slot-scope="{ row }">{{ (row.data_dirs || []).join('、') }}</template>
         </el-table-column>
@@ -123,24 +152,28 @@
           </el-select>
           <div class="muted">相对数据根目录的路径或绝对路径；内容相同的数据文件只计一次</div>
         </el-form-item>
+        <el-form-item label="">
+          <el-checkbox v-model="trainCollected" :disabled="!collected.count">加入诊断正常的数据（{{ collected.count || 0 }} 个）</el-checkbox>
+          <div class="muted">训练完成后与当前启用的版本在同一批数据上比较误差，不比它差才自动启用，否则只保存，可在版本列表中手动启用</div>
+        </el-form-item>
       </el-form>
       <span slot="footer">
         <el-button size="small" @click="trainVisible = false">取消</el-button>
-        <el-button size="small" type="primary" :disabled="!trainDirs.length" :loading="starting" @click="train">开始训练</el-button>
+        <el-button size="small" type="primary" :disabled="!trainDirs.length && !trainCollected" :loading="starting" @click="train">开始训练</el-button>
       </span>
     </el-dialog>
   </div>
 </template>
 
 <script>
-import { getModel503, trainModel503, activateModel503 } from '@/api/model503'
+import { getModel503, trainModel503, activateModel503, clearCollected } from '@/api/model503'
 
 export default {
   name: 'Model503',
   data() {
     return {
       loading: false, info: {}, versions: [], job: null, defaultDirs: [],
-      trainVisible: false, trainDirs: [], starting: false, timer: null
+      trainVisible: false, trainDirs: [], trainCollected: false, starting: false, timer: null, collected: {}
     }
   },
   computed: {
@@ -167,7 +200,10 @@ export default {
         this.versions = (st.versions || []).slice().sort((a, b) => b.version - a.version)
         this.job = st.job
         this.defaultDirs = st.default_dirs || []
-        if (wasRunning && this.job && this.job.state === 'done') this.$message.success(this.job.message)
+        this.collected = st.collected || {}
+        if (wasRunning && this.job && this.job.state === 'done') {
+          this.$notify({ title: '训练完成', message: this.job.message, type: this.job.activated ? 'success' : 'warning', duration: 0 })
+        }
       } finally {
         this.loading = false
       }
@@ -175,12 +211,13 @@ export default {
     },
     openTrain() {
       this.trainDirs = this.defaultDirs.slice()
+      this.trainCollected = !!this.collected.count
       this.trainVisible = true
     },
     async train() {
       this.starting = true
       try {
-        this.job = await trainModel503(this.trainDirs)
+        this.job = await trainModel503(this.trainDirs, this.trainCollected)
         this.trainVisible = false
         this.load()
       } finally {
@@ -191,6 +228,12 @@ export default {
       await this.$confirm(`启用 v${row.version}？之后诊断方案选择“当前启用的版本”时使用它。`, '启用版本', { type: 'warning' })
       await activateModel503(row.version)
       this.$message.success(`已启用 v${row.version}`)
+      this.load()
+    },
+    async clear() {
+      await this.$confirm(`清空自动收集的 ${this.collected.count} 个诊断正常的数据？已训练的版本不受影响。`, '清空', { type: 'warning' })
+      const r = await clearCollected()
+      this.$message.success(`已清空 ${r.cleared} 个`)
       this.load()
     },
     chosenText(o) {
@@ -209,6 +252,9 @@ export default {
   .sub { color: #6b7a90; font-size: 13px; } }
 .gap { margin-bottom: 16px; }
 .card-title { font-weight: 600; }
+.card-head { display: flex; justify-content: space-between; align-items: center; }
+.collected { margin-bottom: 6px; b { font-size: 20px; } }
+.cmp { font-size: 12px; color: #12805c; &.worse { color: #b26a00; } }
 .job-bar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; margin-bottom: 12px; background: #ecf5ff; border-radius: 6px; font-size: 13px; color: #1f5fbf;
   .job-track { flex: 1; height: 4px; background: #d6e6fb; border-radius: 2px; span { display: block; height: 100%; background: #409eff; border-radius: 2px; } } }
 .output + .output { margin-top: 16px; padding-top: 16px; border-top: 1px solid #ebeef5; }

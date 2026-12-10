@@ -7,6 +7,7 @@ from typing import Dict, List, Optional
 from pump_test_bench.app.core.data_reader import read_table
 from pump_test_bench.app.core.report import build_report, render_docx
 from pump_test_bench.app.db import tasks as repo
+from pump_test_bench.app.diagnosis import model503
 from pump_test_bench.app.diagnosis import settings as diag_settings
 from pump_test_bench.app.diagnosis.baseline import load_baseline
 from pump_test_bench.app.diagnosis.config import load_config
@@ -44,8 +45,17 @@ def run_task_diagnosis(task: Dict, path: Path, operator: str, density: Optional[
 
 def diagnose_and_learn(task: Dict, df, density: Optional[float] = None, models: Optional[Dict] = None,
                        learn: bool = True, scheme: Optional[Dict] = None) -> Dict:
-    """诊断一份数据（503 标准试验台诊断模型）。模型由“诊断模型”页用正常数据训练，诊断时不自动学习。"""
-    return diagnose_frame(df, density, load_baseline(), scheme=scheme)
+    """诊断一份数据（503 标准试验台诊断模型）。结论为正常的数据自动收集，供“诊断模型”页重新训练时选用；
+    模型本身只在训练时更新，诊断时不改变。"""
+    body = diagnose_frame(df, density, load_baseline(), scheme=scheme)
+    if learn:
+        try:
+            src = "/".join(x for x in (str(task.get("path") or "").replace("\\", "/").rstrip("/").split("/")[-1],
+                                       task.get("file_name") or "") if x)
+            model503.collect(df, body, src or str(task.get("task_id", "")))
+        except Exception:
+            logger.warning("收集诊断正常的数据失败", exc_info=True)
+    return body
 
 
 # 历史分为两类分别统计：试验台实时数据（自动诊断、实时诊断）与手动选择的文件（可能是旧数据或故障注入数据）

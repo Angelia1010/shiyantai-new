@@ -30,7 +30,8 @@
     PUT    /simulation/profile          保存诊断方案 {models: {模型 id: {mode, sigma_warn?, sigma_alarm?}}}
     GET    /tasks/<id>/report.docx      报告（Word）
     GET    /model503                    503 诊断模型：输入、输出、结构、误差、版本、训练状态
-    POST   /model503/train              后台训练 {dirs: [数据目录]}
+    POST   /model503/train              后台训练 {dirs: [数据目录], include_collected}（误差不比启用版本差时自动启用）
+    DELETE /model503/collected          清空自动收集的诊断正常数据
     POST   /model503/activate           启用版本 {version}
     GET    /diagnosis/scheme            诊断方案（生效的方案、可选的模型版本）
     PUT    /diagnosis/scheme            保存诊断方案 {model: {version, mode, sigma_warn, sigma_alarm}}
@@ -195,14 +196,24 @@ def model503_status():
 @app.post("/model503/train")
 def model503_train():
     from pump_test_bench.app.diagnosis import model503_service as svc
-    dirs = json_body().get("dirs")
-    if not isinstance(dirs, list) or not dirs:
+    body = json_body()
+    dirs = body.get("dirs") or []
+    include_collected = bool(body.get("include_collected"))
+    if not isinstance(dirs, list) or (not dirs and not include_collected):
         raise ValueError("dirs 必须是数据目录列表")
     try:
-        job = svc.start_train([resolve_data_dir(str(d)) for d in dirs], g.user)
+        job = svc.start_train([resolve_data_dir(str(d)) for d in dirs], g.user, include_collected)
     except RuntimeError as exc:
         raise ApiError(str(exc), 409) from None
     return jsonify(job), 202
+
+
+@app.delete("/model503/collected")
+def model503_clear_collected():
+    from pump_test_bench.app.diagnosis import model503_service as svc
+    out = svc.clear_collected()
+    logger.info("用户 %s 清空自动收集的诊断正常数据（%s 个）", g.user, out["cleared"])
+    return jsonify(out)
 
 
 @app.post("/model503/activate")

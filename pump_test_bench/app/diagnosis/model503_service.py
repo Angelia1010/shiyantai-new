@@ -17,7 +17,7 @@ def _summary(m: Dict, active: Optional[int]) -> Dict:
     errs = {c: o.get("sigma") for c, o in (m.get("outputs") or {}).items()}
     return {"version": int(m.get("version", 0)), "created": m.get("created"), "samples": m.get("samples"),
             "builtin": bool(m.get("builtin")), "active": int(m.get("version", 0)) == active,
-            "data_dirs": m.get("data_dirs") or [], "errors": errs}
+            "data_dirs": m.get("data_dirs") or [], "errors": errs, "comparison": m.get("comparison")}
 
 
 def status() -> Dict:
@@ -26,20 +26,37 @@ def status() -> Dict:
     with _lock:
         job = dict(_job)
     return {"model": m5.describe(active), "versions": [_summary(m, av) for m in m5.versions()],
-            "job": job or None, "default_dirs": m5.load_cfg()["training"]["dirs"]}
+            "job": job or None, "default_dirs": m5.load_cfg()["training"]["dirs"],
+            "collected": m5.collected_summary()}
 
 
-def _run(dirs: List[Path], user: str) -> None:
+def _pct(v) -> str:
+    return "—" if v is None else f"{v * 100:.2f}%"
+
+
+def _run(dirs: List[Path], user: str, include_collected: bool = False) -> None:
     def progress(i: int, n: int) -> None:
         with _lock:
             _job.update(done=i, total=n, message=f"读取数据 {i}/{n}")
     try:
-        model = m5.train(dirs, progress)
+        model = m5.train(dirs, progress, include_collected=include_collected)
         model["trained_by"] = user
-        m5.save(model)
+        cmp_ = model.get("comparison")
+        activate = not cmp_ or cmp_["better"]
+        m5.save(model, activate=activate)
+        if cmp_:
+            detail = "；".join(f"{r['column']} {_pct(r['new'])}（v{cmp_['against']} {_pct(r['old'])}）" for r in cmp_["rows"])
+        else:
+            detail = ""
+        if activate:
+            msg = f"已训练 v{model['version']} 并启用（合格样本 {model['samples']} 个）"
+        else:
+            msg = (f"已训练 v{model['version']}（合格样本 {model['samples']} 个），误差没有比当前启用的 v{cmp_['against']} 小，"
+                   f"未启用；确认需要时可在版本列表中启用")
+        if detail:
+            msg += f"。误差：{detail}"
         with _lock:
-            _job.update(state="done", version=model["version"],
-                        message=f"已训练 v{model['version']} 并启用（合格样本 {model['samples']} 个）")
+            _job.update(state="done", version=model["version"], activated=activate, message=msg)
         logger.info("用户 %s 训练 503 诊断模型 v%s：%s", user, model["version"], [str(d) for d in dirs])
     except Exception as exc:
         logger.exception("训练 503 诊断模型失败")
@@ -47,8 +64,8 @@ def _run(dirs: List[Path], user: str) -> None:
             _job.update(state="failed", message=str(exc))
 
 
-def start_train(dirs: List[Path], user: str) -> Dict:
-    if not dirs:
+def start_train(dirs: List[Path], user: str, include_collected: bool = False) -> Dict:
+    if not dirs and not include_collected:
         raise ValueError("请选择训练数据目录")
     with _lock:
         if _job.get("state") == "running":
@@ -56,8 +73,12 @@ def start_train(dirs: List[Path], user: str) -> Dict:
         _job.clear()
         _job.update(state="running", started=datetime.now().strftime("%Y-%m-%d %H:%M:%S"), done=0, total=0,
                     message="准备读取数据", dirs=[str(d) for d in dirs])
-    threading.Thread(target=_run, args=(dirs, user), daemon=True).start()
+    threading.Thread(target=_run, args=(dirs, user, include_collected), daemon=True).start()
     return dict(_job)
+
+
+def clear_collected() -> Dict:
+    return {"cleared": m5.clear_collected()}
 
 
 def activate(version: int) -> Dict:

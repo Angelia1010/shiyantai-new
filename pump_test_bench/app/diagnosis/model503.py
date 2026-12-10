@@ -108,14 +108,19 @@ def activate(version: int) -> Dict:
     return m
 
 
-def save(model: Dict) -> Dict:
+def save(model: Dict, activate: bool = True) -> Dict:
     d = _store_dir()
     if d is None:
         raise ValueError("没有数据库目录，无法保存模型")
     d.mkdir(parents=True, exist_ok=True)
+    if not activate and _active_version() is None:   # 没有指定过启用版本时，先固定住当前版本，免得新版本按“最新”被启用
+        cur = active_model()
+        if cur:
+            (d / "active.json").write_text(json.dumps({"version": int(cur.get("version", 0))}), encoding="utf-8")
     model["version"] = max([int(m.get("version", 0)) for m in versions()] + [0]) + 1
     (d / f"v{model['version']}.json").write_text(json.dumps(model, ensure_ascii=False), encoding="utf-8")
-    (d / "active.json").write_text(json.dumps({"version": model["version"]}), encoding="utf-8")
+    if activate:
+        (d / "active.json").write_text(json.dumps({"version": model["version"]}), encoding="utf-8")
     return model
 
 
@@ -205,6 +210,30 @@ def _files(dirs: Iterable[Path]) -> List[Tuple[Path, Path]]:
     return out
 
 
+def _quality_reason(seg, values: Dict, quality: Dict, cfg: Dict) -> str:
+    """训练样本的合格条件；不合格时返回原因。"""
+    q = cfg["quality"]
+    if not seg.found or quality["duration"] < q["min_duration_s"]:
+        return f"稳定段不足 {q['min_duration_s']:.0f} 秒"
+    if quality["temperature_drift"] > q["max_temperature_drift"]:
+        return f"稳定段内油温变化超过 {q['max_temperature_drift']:.0f} ℃"
+    if (values.get(cfg["reference"]) or 0) < q["min_flow"]:
+        return "流量过小"
+    if any(not values.get(o["column"]) for o in cfg["outputs"]):
+        return "涡轮流量计没有读数"
+    return ""
+
+
+def _sample_row(df: pd.DataFrame, name: str, cfg: Dict, bench_cfg: Dict) -> Dict:
+    seg, values, quality = segment_values(df, cfg, bench_cfg)
+    reason = _quality_reason(seg, values, quality, cfg)
+    rho, derived = density_of(values, cfg)
+    row = {"file": name, "start_s": seg.start_s, "end_s": seg.end_s, "ok": not reason, "reason": reason,
+           "density_derived": derived, **{k: v for k, v in values.items()}}
+    row[cfg["density"]["column"]] = rho
+    return row
+
+
 def extract_samples(dirs: Iterable[Path], cfg: Optional[Dict] = None, bench_cfg: Optional[Dict] = None,
                     progress: Optional[Callable[[int, int], None]] = None) -> Tuple[pd.DataFrame, Dict]:
     """每个文件一个稳定段样本。返回 (样本表, 统计)。"""
@@ -212,7 +241,6 @@ def extract_samples(dirs: Iterable[Path], cfg: Optional[Dict] = None, bench_cfg:
     from pump_test_bench.app.diagnosis.config import load_config
     cfg = cfg or load_cfg()
     bench_cfg = bench_cfg or load_config()
-    q = cfg["quality"]
     files = _files(dirs)
     rows, seen, stats = [], {}, {"files": len(files), "unreadable": 0, "duplicates": 0, "rejected": 0, "reasons": {}}
     for i, (root, f) in enumerate(files, 1):
@@ -238,20 +266,9 @@ def extract_samples(dirs: Iterable[Path], cfg: Optional[Dict] = None, bench_cfg:
                 stats["rejected"] -= 1
                 stats["reasons"][seen[key][2]] -= 1
         seen[key] = (name, has_density, "")
-        seg, values, quality = segment_values(df, cfg, bench_cfg)
-        reason = ""
-        if not seg.found or quality["duration"] < q["min_duration_s"]:
-            reason = f"稳定段不足 {q['min_duration_s']:.0f} 秒"
-        elif quality["temperature_drift"] > q["max_temperature_drift"]:
-            reason = f"稳定段内油温变化超过 {q['max_temperature_drift']:.0f} ℃"
-        elif (values.get(cfg["reference"]) or 0) < q["min_flow"]:
-            reason = "流量过小"
-        elif any(not values.get(o["column"]) for o in cfg["outputs"]):
-            reason = "涡轮流量计没有读数"
-        rho, derived = density_of(values, cfg)
-        row = {"file": name, "start_s": seg.start_s, "end_s": seg.end_s, "ok": not reason, "reason": reason,
-               "density_derived": derived, **{k: v for k, v in values.items()}}
-        row[cfg["density"]["column"]] = rho
+        row = _sample_row(df, name, cfg, bench_cfg)
+        row["key"] = key
+        reason = row["reason"]
         rows.append(row)
         seen[key] = (name, has_density, reason)
         if reason:
@@ -293,19 +310,123 @@ def fit(samples: pd.DataFrame, cfg: Optional[Dict] = None) -> Dict:
     }
 
 
-def train(dirs: Iterable[Path], progress: Optional[Callable[[int, int], None]] = None) -> Dict:
+def train(dirs: Iterable[Path], progress: Optional[Callable[[int, int], None]] = None,
+          include_collected: bool = False, against: Optional[Dict] = None) -> Dict:
+    """用数据目录（和自动收集的诊断正常数据）训练；against：用来对比的模型（默认当前启用的版本）。"""
     cfg = load_cfg()
     dirs = [Path(d) for d in dirs]
     t0 = time.time()
     samples, stats = extract_samples(dirs, cfg, progress=progress)
+    if include_collected:
+        keys = set(samples["key"]) if not samples.empty else set()
+        extra = [r for r in collected() if r.get("key") not in keys]
+        stats["collected"] = len(extra)
+        stats["duplicates"] += len(collected()) - len(extra)
+        if extra:
+            samples = pd.concat([samples, pd.DataFrame(extra)], ignore_index=True)
     if samples.empty:
-        raise ValueError("这些目录中没有可用的数据文件")
+        raise ValueError("没有可用的数据：这些目录中没有数据文件，也没有收集到诊断正常的数据" if include_collected
+                         else "这些目录中没有可用的数据文件")
     model = fit(samples, cfg)
-    model["data_dirs"] = [str(d) for d in dirs]
+    model["data_dirs"] = [str(d) for d in dirs] + (["诊断正常的数据（自动收集）"] if include_collected else [])
     model["data_stats"] = stats
     model["rejected"] = samples[~samples["ok"]][["file", "reason"]].to_dict("records")
+    model["comparison"] = compare(model, samples[samples["ok"]], against if against is not None else active_model(), cfg)
     model["train_seconds"] = round(time.time() - t0, 1)
     return model
+
+
+def compare(model: Dict, ok: pd.DataFrame, old: Optional[Dict], cfg: Dict) -> Optional[Dict]:
+    """新版本（交叉验证误差）与旧版本（在同一批样本上的预测误差）对比。"""
+    if not old:
+        return None
+    rows, better = [], True
+    limit = 1.0 + float(cfg.get("activation", {}).get("max_worse", 0.10))
+    for o in cfg["outputs"]:
+        col = o["column"]
+        err = []
+        for r in ok.to_dict("records"):
+            p = predict(old, r, cfg).get(col) or {}
+            if p.get("value") and r.get(col):
+                err.append(math.log(r[col] / p["value"]))
+        old_err = float(np.sqrt(np.mean(np.square(err)))) if err else None
+        new_err = float(model["outputs"][col]["sigma"])
+        ok_ = old_err is None or new_err <= old_err * limit
+        better = better and ok_
+        rows.append({"column": col, "new": new_err, "old": old_err, "ok": ok_})
+    return {"against": int(old.get("version", 0)), "rows": rows, "better": better}
+
+
+# --------------------------------------------------------------------------- 自动收集诊断正常的数据
+def _collected_path() -> Optional[Path]:
+    d = _store_dir()
+    return d / "collected.jsonl" if d else None
+
+
+def collected() -> List[Dict]:
+    p = _collected_path()
+    if not p or not p.exists():
+        return []
+    out = []
+    for line in p.read_text(encoding="utf-8").splitlines():
+        try:
+            out.append(json.loads(line))
+        except ValueError:
+            continue
+    return out
+
+
+def clear_collected() -> int:
+    n = len(collected())
+    p = _collected_path()
+    if p and p.exists():
+        p.unlink()
+    return n
+
+
+def collect(df: pd.DataFrame, body: Dict, source: str) -> bool:
+    """诊断结论为正常、两只流量计与预测值都很接近时，把这份数据的稳定段样本存下来供以后训练。"""
+    cfg = load_cfg()
+    cc = cfg.get("collect") or {}
+    if not cc.get("enabled") or body.get("result") != "normal":
+        return False
+    m = next((x for x in body.get("models") or [] if x.get("id") == MODEL_ID), None)
+    if not m or m.get("mode") != "decisive":
+        return False
+    rows = {r["column"]: r for r in m.get("rows") or []}
+    for o in cfg["outputs"]:
+        r = rows.get(o["column"]) or {}
+        if not r.get("expected") or r.get("measured") is None:
+            return False
+        if abs(r["measured"] / r["expected"] - 1) > cc.get("max_deviation", 0.01):
+            return False
+    p = _collected_path()
+    if p is None:
+        return False
+    from pump_test_bench.app.diagnosis.config import load_config
+    key = _content_key(df, cfg)
+    have = collected()
+    if any(r.get("key") == key for r in have):
+        return False
+    row = _sample_row(df, f"诊断正常的数据/{source}", cfg, load_config())
+    if not row["ok"]:
+        return False
+    row.update(key=key, collected=datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+    row = {k: (None if isinstance(v, float) and not np.isfinite(v) else v) for k, v in row.items()}
+    have.append(row)
+    have = have[-int(cc.get("max_samples", 3000)):]
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in have), encoding="utf-8")
+    return True
+
+
+def collected_summary() -> Dict:
+    rows = collected()
+    t = [r.get("供油温度1-2") for r in rows if r.get("供油温度1-2") is not None]
+    times = [r.get("collected") for r in rows if r.get("collected")]
+    return {"count": len(rows), "enabled": bool((load_cfg().get("collect") or {}).get("enabled")),
+            "temperature_range": [min(t), max(t)] if t else None,
+            "first": min(times) if times else None, "last": max(times) if times else None}
 
 
 # --------------------------------------------------------------------------- 预测
