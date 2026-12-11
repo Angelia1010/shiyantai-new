@@ -337,20 +337,27 @@ def train(dirs: Iterable[Path], progress: Optional[Callable[[int, int], None]] =
 
 
 def compare(model: Dict, ok: pd.DataFrame, old: Optional[Dict], cfg: Dict) -> Optional[Dict]:
-    """新版本（交叉验证误差）与旧版本（在同一批样本上的预测误差）对比。"""
+    """新旧版本在同一批样本（本次训练的全部合格样本）上的预测误差对比。"""
     if not old:
         return None
     rows, better = [], True
     limit = 1.0 + float(cfg.get("activation", {}).get("max_worse", 0.10))
-    for o in cfg["outputs"]:
-        col = o["column"]
+    recs = ok.to_dict("records")
+
+    def rms(m: Dict, col: str) -> Optional[float]:
         err = []
-        for r in ok.to_dict("records"):
-            p = predict(old, r, cfg).get(col) or {}
+        for r in recs:
+            p = predict(m, r, cfg).get(col) or {}
             if p.get("value") and r.get(col):
                 err.append(math.log(r[col] / p["value"]))
-        old_err = float(np.sqrt(np.mean(np.square(err)))) if err else None
-        new_err = float(model["outputs"][col]["sigma"])
+        return float(np.sqrt(np.mean(np.square(err)))) if err else None
+
+    for o in cfg["outputs"]:
+        col = o["column"]
+        old_err = rms(old, col)
+        new_err = rms(model, col)
+        if new_err is None:
+            new_err = float(model["outputs"][col]["sigma"])
         ok_ = old_err is None or new_err <= old_err * limit
         better = better and ok_
         rows.append({"column": col, "new": new_err, "old": old_err, "ok": ok_})
