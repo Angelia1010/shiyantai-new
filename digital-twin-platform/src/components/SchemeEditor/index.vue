@@ -8,13 +8,12 @@
           <th class="m">方式</th>
           <th class="k">
             预警 / 异常倍数
-            <el-tooltip content="阈值 = max(工程阈值, 倍数 × 正常离散)，倍数越大越不容易报" placement="top"><i class="el-icon-question" /></el-tooltip>
           </th>
         </tr>
       </thead>
       <tbody>
         <tr>
-          <td class="g"><b>{{ name || '诊断模型' }}</b><div class="hint">供油流量1-2、回油流量1-2</div></td>
+          <td class="g"><b>{{ name || '诊断模型' }}</b></td>
           <td>
             <el-select v-model="local.model.version" size="mini" class="wide" :disabled="disabled" @change="emit">
               <el-option v-for="o in options.version || []" :key="String(o.value)" :label="optLabel(o)" :value="o.value" />
@@ -91,6 +90,5 @@ export default {
   .m { width: 120px; }
   .k { width: 210px; white-space: nowrap; span { margin: 0 4px; color: #6b7a90; } ::v-deep .el-input-number { width: 86px; } }
   .wide { width: 100%; min-width: 200px; }
-  .hint { color: #8a96a6; font-size: 12px; margin-top: 2px; line-height: 1.4; }
 }
 </style>

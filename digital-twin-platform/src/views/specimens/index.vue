@@ -21,11 +21,10 @@
       <nav class="rail" aria-label="诊断模型">
         <div class="rail-title">模型</div>
         <div :class="['rail-item', 'model', meta ? 'ok' : 'pending']">
-          <span class="rail-name">{{ info.name || '503 标准试验台诊断模型' }}</span>
-          <span class="rail-method">诊断供油流量1-2、回油流量1-2</span>
+          <span class="rail-name">{{ info.name || '标准试验台诊断模型' }}</span>
           <span class="rail-meta">
             <i class="dot" />
-            <template v-if="meta">运行中 · v{{ meta.version }}<span class="sep" />{{ meta.samples }} 个样本</template>
+            <template v-if="meta">运行中 · v{{ meta.version }}</template>
             <template v-else>未训练</template>
           </span>
         </div>
@@ -42,15 +41,14 @@
         <div ref="overview" class="block">
           <div class="sheet-head">
             <div class="title-block">
-              <h3>{{ info.name || '503 标准试验台诊断模型' }}
+              <h3>{{ info.name || '标准试验台诊断模型' }}
                 <el-tag v-if="meta" size="mini" type="success" effect="plain">运行中</el-tag>
                 <el-tag v-else size="mini" type="info" effect="plain">未训练</el-tag>
               </h3>
-              <p class="desc">按《503 标准试验台诊断输入与输出》建立：由试验台各信号预测供油、回油流量，与流量计采集值比较判断是否偏差。</p>
             </div>
           </div>
           <dl v-if="meta" class="facts">
-            <div class="fact"><dt>当前版本</dt><dd>v{{ meta.version }}<small v-if="meta.builtin">出厂版本</small></dd></div>
+            <div class="fact"><dt>当前版本</dt><dd>v{{ meta.version }}</dd></div>
             <div class="fact wide"><dt>训练时间</dt><dd>{{ meta.created || '—' }}</dd></div>
             <div class="fact"><dt>训练样本</dt><dd>{{ meta.samples }} 个</dd></div>
             <div class="fact"><dt>供油温度范围</dt><dd>{{ range(meta.temperature_range, 1) }} ℃</dd></div>
@@ -91,7 +89,7 @@
             </div>
             <div v-if="meta.data_stats" class="stats">
               <div class="stat"><b>{{ meta.data_stats.files }}</b><span>数据文件</span></div>
-              <div class="stat"><b>{{ meta.data_stats.duplicates }}</b><span>重复数据（只计一次）</span></div>
+              <div class="stat"><b>{{ meta.data_stats.duplicates }}</b><span>重复数据</span></div>
               <div v-if="meta.data_stats.collected != null" class="stat"><b>{{ meta.data_stats.collected }}</b><span>诊断正常的数据</span></div>
               <div class="stat"><b>{{ (meta.data_stats.rejected || 0) + (meta.data_stats.unreadable || 0) }}</b><span>不合格</span></div>
               <div class="stat main"><b>{{ meta.samples }}</b><span>参与训练</span></div>
@@ -100,11 +98,8 @@
           <div class="collected">
             <div class="col-text">
               <i class="el-icon-collection" />
-              已自动收集诊断正常的数据 <b>{{ collected.count || 0 }}</b> 个
+              诊断正常的数据 <b>{{ collected.count || 0 }}</b> 个
               <span v-if="collected.last" class="muted">· 最近 {{ collected.last }}</span>
-              <el-tooltip content="诊断结论为正常、两只流量计与预测值接近的数据会自动收集，重新训练时可以选择加入" placement="top">
-                <i class="el-icon-question hint" />
-              </el-tooltip>
             </div>
             <el-button v-if="collected.count" type="text" size="small" @click="clear">清空</el-button>
           </div>
@@ -125,7 +120,7 @@
               </template>
             </el-table-column>
             <el-table-column label="训练时间" width="200">
-              <template slot-scope="{ row }">{{ row.created }}<span v-if="row.builtin" class="muted">（出厂）</span></template>
+              <template slot-scope="{ row }">{{ row.created }}</template>
             </el-table-column>
             <el-table-column label="样本" width="70"><template slot-scope="{ row }">{{ row.samples }}</template></el-table-column>
             <el-table-column label="预测精度" width="210">
@@ -153,13 +148,11 @@
                      placeholder="输入数据目录后回车">
             <el-option v-for="d in dirOptions" :key="d" :label="d" :value="d" />
           </el-select>
-          <div class="form-hint">数据根目录下的文件夹名，或完整路径。请只选择设备正常时的数据；内容相同的文件只计一次。</div>
         </el-form-item>
         <el-form-item>
           <el-checkbox v-model="trainCollected" :disabled="!collected.count">加入自动收集的诊断正常数据（{{ collected.count || 0 }} 个）</el-checkbox>
         </el-form-item>
       </el-form>
-      <div class="form-note"><i class="el-icon-info" /> 训练完成后与当前版本比较预测精度，精度不低于当前版本时自动启用，否则保留为未启用版本。</div>
       <span slot="footer">
         <el-button size="small" @click="trainVisible = false">取消</el-button>
         <el-button size="small" type="primary" :disabled="!trainDirs.length && !trainCollected" :loading="starting" @click="train">开始训练</el-button>
@@ -177,7 +170,7 @@ const SECTIONS = [
   { id: 'data', label: '训练数据', icon: 'el-icon-folder-opened' },
   { id: 'versions', label: '版本记录', icon: 'el-icon-time' }
 ]
-// 按《503 标准试验台诊断输入与输出》的名称显示
+// 信号显示名称
 const DISPLAY = { '燃油密度': '油液密度', '回油质量流量2': '回油质量流量' }
 const GROUPS = [
   { name: '流量', test: s => s.includes('流量') },
@@ -343,7 +336,6 @@ $caution: #b26a00;
 .block { scroll-margin-top: 16px; & + .block { margin-top: 26px; padding-top: 22px; border-top: 1px solid #edf0f4; } }
 .sheet-head { margin-bottom: 16px; }
 .title-block h3 { margin: 0; font-size: 18px; color: $ink; display: flex; align-items: center; gap: 8px; }
-.desc { margin: 6px 0 0; color: $mist; font-size: 13px; line-height: 1.6; }
 .facts {
   display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 1px; margin: 0;
   background: $rule; border: 1px solid $rule; border-radius: 8px; overflow: hidden;
@@ -386,8 +378,6 @@ $caution: #b26a00;
 .chip { display: inline-block; font-size: 12px; padding: 1px 8px; margin: 2px 6px 2px 0; border-radius: 10px; background: $paper; }
 
 .full { width: 100%; }
-.form-hint { font-size: 12px; color: $mist; line-height: 1.5; margin-top: 4px; }
-.form-note { font-size: 12px; color: $mist; background: $paper; border-radius: 6px; padding: 8px 12px; line-height: 1.6; i { color: $accent; } }
 
 @media (max-width: 1100px) {
   .md-body { grid-template-columns: minmax(0, 1fr); }

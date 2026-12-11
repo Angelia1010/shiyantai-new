@@ -49,7 +49,7 @@ python -m pump_test_bench.tools.replay_data pump_test_bench/samples/标准台样
 - 列名全角转半角，末尾括号里的单位单独记录（如“供油压力1-1(MPa)”）；
 - 时间：`时:分:秒.毫秒`、`分:秒.毫秒`、不补零写法（`17:3:36.243`）、带日期前缀，跨午夜/整点自动接续。
 
-### 诊断模型：503 标准试验台诊断模型（`pump_test_bench/app/diagnosis/model503.py`、`config/model_503.json`）
+### 诊断模型：标准试验台诊断模型（`pump_test_bench/app/diagnosis/model503.py`、`config/model_503.json`）
 
 全台一个模型，输入与输出按《503标准试验台诊断输入与输出》：
 

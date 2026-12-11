@@ -92,9 +92,8 @@ def scheme_options() -> Dict:
     opts = [{"value": "active", "label": f"当前启用的版本（v{active.get('version', 0)}）" if active else "当前启用的版本",
              "available": bool(active)}]
     for m in vs:
-        errs = "、".join(f"{c} {o['sigma'] * 100:.2f}%" for c, o in (m.get("outputs") or {}).items())
         opts.append({"value": int(m.get("version", 0)),
-                     "label": f"v{m.get('version', 0)}（{m.get('created', '')[:10]}，误差 {errs}）", "available": True})
+                     "label": f"v{m.get('version', 0)}（{m.get('created', '')[:10]}）", "available": True})
     return {"scheme": scheme_mod.effective(saved_scheme=scheme_mod.saved()), "default": scheme_mod.DEFAULT,
             "name": name, "options": {"version": opts},
             "modes": {"decisive": "参与结论", "reference": "仅作参考", "off": "关闭"}}

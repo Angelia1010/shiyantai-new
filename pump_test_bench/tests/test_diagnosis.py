@@ -1,4 +1,4 @@
-"""诊断（503 标准试验台诊断模型）：在真实的正常数据上注入故障，检验检出、定位与原因。"""
+"""诊断（标准试验台诊断模型）：在真实的正常数据上注入故障，检验检出、定位与原因。"""
 from functools import lru_cache
 from pathlib import Path
 
@@ -64,7 +64,7 @@ def test_healthy_file_is_normal():
     assert body["condition"]["电传"] == 2000 and body["condition"]["P1"] == pytest.approx(0.15, abs=0.005)
     rows = {r["column"]: r for r in body["models"][0]["rows"]}
     assert set(rows) == {S, R} and all(abs(r["residual"]) < 0.01 for r in rows.values())
-    assert body["models_used"][0]["model"].startswith("503 标准试验台诊断模型")
+    assert body["models_used"][0]["model"].startswith("标准试验台诊断模型")
     # 没有燃油密度列：按 回油质量流量 ÷ 齿轮流量计 计算，并在报告中注明
     assert any(f["title"] == "油液密度按质量流量计算" for f in body["findings"])
 

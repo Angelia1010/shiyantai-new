@@ -488,7 +488,7 @@ def _view(model: Dict, cfg: Dict, values: Dict, preds: Dict, signals: SignalSet,
 
     cond = {"齿轮流量计": values.get(cfg["reference"]), "供油温度": values.get("供油温度1-2"),
             "回油温度": values.get("回油温度1-1"), "P1": values.get("P1进口压力")}
-    return ModelView(bool(expected), MODEL_ID, model.get("name", cfg["name"]), label=f"v{model.get('version', 0)}",
+    return ModelView(bool(expected), MODEL_ID, cfg["name"], label=f"v{model.get('version', 0)}",
                      table_created=model.get("created"), condition={k: v for k, v in cond.items() if v is not None},
                      notes=notes, expected=expected, limit_k=k, anchor_kind="none", predict_frame=frame,
                      layer={})
@@ -601,9 +601,9 @@ def analyze(df: pd.DataFrame, bench_cfg: Dict, baseline: Optional[Dict] = None, 
     if model is False:   # 诊断方案指定的版本不存在（diagnose_frame 已写明原因）
         view = ModelView(False, MODEL_ID, cfg["name"])
     elif not model:
-        view = ModelView(False, MODEL_ID, cfg["name"], notes=["还没有训练 503 诊断模型"])
+        view = ModelView(False, MODEL_ID, cfg["name"], notes=["还没有训练诊断模型"])
     elif not active:
-        view = ModelView(False, MODEL_ID, model.get("name", cfg["name"]))
+        view = ModelView(False, MODEL_ID, cfg["name"])
     else:
         inputs = {c: values.get(c) for c in values}
         preds = predict(model, inputs, cfg)
