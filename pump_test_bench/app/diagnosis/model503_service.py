@@ -77,6 +77,33 @@ def start_train(dirs: List[Path], user: str, include_collected: bool = False) ->
     return dict(_job)
 
 
+def resolve_training_dir(directory: str) -> Path:
+    """训练数据目录：完整路径（不在已登记的数据目录内时自动登记），或数据目录 / 程序目录下的文件夹名。"""
+    from shared.config import REPO_ROOT
+    from shared.paths import PathNotAllowed, allowed_roots, register_data_dir
+    text = str(directory or "").strip().strip('"')
+    if not text:
+        raise PathNotAllowed("请填写训练数据目录")
+    path = Path(text).expanduser()
+    if path.is_absolute():
+        if not path.is_dir():
+            raise PathNotAllowed(f"目录不存在或无法访问：{text}")
+        return register_data_dir(str(path))
+    for root in list(allowed_roots()) + [REPO_ROOT]:
+        cand = (root / path).resolve()
+        if cand.is_dir():
+            return cand
+    raise PathNotAllowed(f"找不到目录：{text}（请填写完整路径，如 D:\\试验数据\\正常数据）")
+
+
+def check_dir(directory: str) -> Dict:
+    path = resolve_training_dir(directory)
+    n = len(m5._files([path]))
+    if not n:
+        raise ValueError(f"目录中没有数据文件（.txt / .xlsx）：{path}")
+    return {"path": str(path), "files": n}
+
+
 def clear_collected() -> Dict:
     return {"cleared": m5.clear_collected()}
 

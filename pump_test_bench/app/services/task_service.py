@@ -31,6 +31,7 @@
     GET    /tasks/<id>/report.docx      报告（Word）
     GET    /model503                    503 诊断模型：输入、输出、结构、误差、版本、训练状态
     POST   /model503/train              后台训练 {dirs: [数据目录], include_collected}（误差不比启用版本差时自动启用）
+    POST   /model503/check-dir          检查训练数据目录 {path}（完整路径时自动登记）→ {path, files}
     DELETE /model503/collected          清空自动收集的诊断正常数据
     POST   /model503/activate           启用版本 {version}
     GET    /diagnosis/scheme            诊断方案（生效的方案、可选的模型版本）
@@ -202,10 +203,16 @@ def model503_train():
     if not isinstance(dirs, list) or (not dirs and not include_collected):
         raise ValueError("dirs 必须是数据目录列表")
     try:
-        job = svc.start_train([resolve_data_dir(str(d)) for d in dirs], g.user, include_collected)
+        job = svc.start_train([svc.resolve_training_dir(str(d)) for d in dirs], g.user, include_collected)
     except RuntimeError as exc:
         raise ApiError(str(exc), 409) from None
     return jsonify(job), 202
+
+
+@app.post("/model503/check-dir")
+def model503_check_dir():
+    from pump_test_bench.app.diagnosis import model503_service as svc
+    return jsonify(svc.check_dir(json_body().get("path")))
 
 
 @app.delete("/model503/collected")

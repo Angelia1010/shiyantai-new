@@ -34,3 +34,8 @@ export function saveScheme(scheme) {
 }
 
 export const MODE_LABELS = { decisive: '参与结论', reference: '仅作参考', off: '关闭' }
+
+/** 检查训练数据目录：完整路径或文件夹名 → { path, files } */
+export function checkTrainDir(path) {
+  return request({ url: '/api/task/model503/check-dir', method: 'post', data: { path }, silent: true })
+}

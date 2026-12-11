@@ -141,28 +141,38 @@
       </section>
     </div>
 
-    <el-dialog title="训练模型" :visible.sync="trainVisible" width="560px">
-      <el-form label-position="top" size="small">
-        <el-form-item label="训练数据目录">
-          <el-select v-model="trainDirs" multiple filterable allow-create default-first-option class="full"
-                     placeholder="输入数据目录后回车">
-            <el-option v-for="d in dirOptions" :key="d" :label="d" :value="d" />
-          </el-select>
-        </el-form-item>
-        <el-form-item>
-          <el-checkbox v-model="trainCollected" :disabled="!collected.count">加入自动收集的诊断正常数据（{{ collected.count || 0 }} 个）</el-checkbox>
-        </el-form-item>
-      </el-form>
+    <el-dialog title="训练模型" :visible.sync="trainVisible" width="640px">
+      <div class="dlg-label">训练数据目录</div>
+      <ul class="dir-list">
+        <li v-for="(d, i) in trainDirs" :key="d.text" :class="{ bad: d.error }">
+          <i :class="d.checking ? 'el-icon-loading' : d.error ? 'el-icon-warning' : 'el-icon-folder'" />
+          <div class="dir-main">
+            <div class="dir-path" :title="d.path || d.text">{{ d.path || d.text }}</div>
+            <div v-if="d.error" class="dir-err">{{ d.error }}</div>
+          </div>
+          <span v-if="d.files != null" class="dir-files">{{ d.files }} 个文件</span>
+          <el-button type="text" icon="el-icon-close" class="dir-del" @click="trainDirs.splice(i, 1)" />
+        </li>
+        <li v-if="!trainDirs.length" class="dir-empty">未选择</li>
+      </ul>
+      <div class="dir-add">
+        <el-input v-model="newDir" size="small" clearable placeholder="粘贴数据目录完整路径，如 D:\试验数据\正常数据" @keyup.enter.native="addDir" />
+        <el-button size="small" icon="el-icon-plus" :disabled="!newDir.trim()" @click="addDir">添加</el-button>
+      </div>
+      <el-checkbox v-model="trainCollected" :disabled="!collected.count" class="dlg-check">
+        加入诊断正常的数据（{{ collected.count || 0 }} 个）
+      </el-checkbox>
       <span slot="footer">
         <el-button size="small" @click="trainVisible = false">取消</el-button>
-        <el-button size="small" type="primary" :disabled="!trainDirs.length && !trainCollected" :loading="starting" @click="train">开始训练</el-button>
+        <el-button size="small" type="primary" :disabled="!canTrain" :loading="starting" @click="train">开始训练</el-button>
       </span>
     </el-dialog>
   </div>
 </template>
 
 <script>
-import { getModel503, trainModel503, activateModel503, clearCollected } from '@/api/model503'
+import { getModel503, trainModel503, activateModel503, clearCollected, checkTrainDir } from '@/api/model503'
+import { errorMessage } from '@/utils/request'
 
 const SECTIONS = [
   { id: 'overview', label: '模型概况', icon: 'el-icon-data-board' },
@@ -184,7 +194,7 @@ export default {
   data() {
     return {
       SECTIONS, section: 'overview', loading: false, info: {}, versions: [], job: null, defaultDirs: [], collected: {},
-      trainVisible: false, trainDirs: [], trainCollected: false, starting: false, timer: null
+      trainVisible: false, trainDirs: [], newDir: '', trainCollected: false, starting: false, timer: null
     }
   },
   computed: {
@@ -203,6 +213,11 @@ export default {
         items.forEach(s => left.splice(left.indexOf(s), 1))
         return { name: g.name, items }
       }).filter(g => g.items.length)
+    },
+    canTrain() {
+      const dirs = this.trainDirs
+      if (dirs.some(d => d.checking || d.error)) return false
+      return dirs.length > 0 || this.trainCollected
     },
     dirOptions() {
       return Array.from(new Set([...this.defaultDirs, ...((this.meta && this.meta.data_dirs) || [])]))
@@ -241,14 +256,39 @@ export default {
       if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' })
     },
     openTrain() {
-      this.trainDirs = this.dirOptions.slice()
+      this.trainDirs = []
+      this.newDir = ''
+      this.dirOptions.forEach(d => this.checkDir(d, true))
       this.trainCollected = !!this.collected.count
       this.trainVisible = true
+    },
+    addDir() {
+      const text = this.newDir.trim().replace(/^"|"$/g, '')
+      if (!text) return
+      if (!this.trainDirs.some(d => d.text === text || d.path === text)) this.checkDir(text)
+      this.newDir = ''
+    },
+    async checkDir(text, quiet) {
+      const row = { text, path: '', files: null, error: '', checking: true }
+      this.trainDirs.push(row)
+      try {
+        const r = await checkTrainDir(text)
+        if (this.trainDirs.some(d => d !== row && d.path === r.path)) {
+          this.trainDirs.splice(this.trainDirs.indexOf(row), 1)
+          return
+        }
+        Object.assign(row, { path: r.path, files: r.files })
+      } catch (e) {
+        if (quiet) this.trainDirs.splice(this.trainDirs.indexOf(row), 1)
+        else row.error = errorMessage(e)
+      } finally {
+        row.checking = false
+      }
     },
     async train() {
       this.starting = true
       try {
-        this.job = await trainModel503(this.trainDirs, this.trainCollected)
+        this.job = await trainModel503(this.trainDirs.map(d => d.path), this.trainCollected)
         this.trainVisible = false
         this.load()
       } finally {
@@ -378,6 +418,20 @@ $caution: #b26a00;
 .chip { display: inline-block; font-size: 12px; padding: 1px 8px; margin: 2px 6px 2px 0; border-radius: 10px; background: $paper; }
 
 .full { width: 100%; }
+.dlg-label { font-size: 13px; color: $steel; margin-bottom: 8px; font-weight: 600; }
+.dir-list { list-style: none; margin: 0 0 10px; padding: 0; border: 1px solid $rule; border-radius: 8px; max-height: 260px; overflow-y: auto;
+  li { display: flex; align-items: center; gap: 10px; padding: 8px 12px; font-size: 13px;
+    & + li { border-top: 1px solid #edf0f4; }
+    > i { color: $accent; }
+    &.bad { background: #fef4f4; > i { color: #d9534f; } } }
+  .dir-main { flex: 1; min-width: 0; }
+  .dir-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: $ink; }
+  .dir-err { font-size: 12px; color: #c0392b; margin-top: 2px; }
+  .dir-files { font-size: 12px; color: $mist; white-space: nowrap; }
+  .dir-del { padding: 0; color: $mist; }
+  .dir-empty { color: $mist; justify-content: center; } }
+.dir-add { display: flex; gap: 8px; margin-bottom: 14px; }
+.dlg-check { margin-top: 2px; }
 
 @media (max-width: 1100px) {
   .md-body { grid-template-columns: minmax(0, 1fr); }

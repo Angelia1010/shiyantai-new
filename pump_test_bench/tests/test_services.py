@@ -430,6 +430,18 @@ def test_model503_endpoints(task_client, env, token):
         (dst / f.parent.name).mkdir(parents=True, exist_ok=True)
         sh.copy(f, dst / f.parent.name / f.name)
 
+    r = task_client.post("/model503/check-dir", headers=auth(token), json={"path": "train"}).get_json()
+    assert r["files"] >= 20 and r["path"].endswith("train")
+    r = task_client.post("/model503/check-dir", headers=auth(token), json={"path": "25标准台性能录取数据"}).get_json()
+    assert r["files"] >= 60                                  # 程序目录下的训练数据
+    outside = env.parent / "外部数据"
+    (outside / "a").mkdir(parents=True)
+    sh.copy(next(src.rglob("S*.txt")), outside / "a" / "S1.txt")
+    r = task_client.post("/model503/check-dir", headers=auth(token), json={"path": str(outside)})
+    assert r.status_code == 200 and r.get_json()["files"] == 1   # 完整路径：自动登记
+    assert task_client.post("/model503/check-dir", headers=auth(token), json={"path": str(env / "无")}).status_code == 400
+    assert task_client.post("/model503/check-dir", headers=auth(token), json={"path": "不存在的目录"}).status_code == 400
+
     st = task_client.get("/model503", headers=auth(token)).get_json()
     assert st["model"]["model"]["builtin"] and st["versions"][0]["active"]
     assert {o["column"] for o in st["model"]["outputs"]} == {"供油流量1-2", "回油流量1-2"}
