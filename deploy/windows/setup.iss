@@ -9,6 +9,9 @@
 #ifndef StageDir
   #error 请用 build_installer.ps1 打包（缺少 StageDir）
 #endif
+#ifndef DefaultPort
+  #define DefaultPort "8080"
+#endif
 #ifndef OutputDir
   #define OutputDir "output"
 #endif
@@ -101,7 +104,7 @@ var
   Lines: TArrayOfString;
   I: Integer;
 begin
-  Result := '8080';
+  Result := '{#DefaultPort}';
   if LoadStringsFromFile(HomeDir() + '\.env', Lines) then
     for I := 0 to GetArrayLength(Lines) - 1 do
       if Pos('GATEWAY_PORT=', Lines[I]) = 1 then
@@ -184,13 +187,13 @@ begin
       Port := StrToIntDef(Trim(SettingsPage.Values[2]), 0);
       if (Port < 1024) or (Port > 65535) then
       begin
-        MsgBox('端口应为 1024–65535 之间的数字，一般用 8080。', mbError, MB_OK);
+        MsgBox('端口应为 1024–65535 之间的数字，一般用 {#DefaultPort}。', mbError, MB_OK);
         Result := False;
       end
       { 升级且端口不变时，占用者是本系统自己（安装时会先停止服务），不检查 }
       else if not (Upgrading and (IntToStr(Port) = ExistingPort())) and PortInUse(Port) then
       begin
-        FreeP := FreePort(8090);
+        FreeP := FreePort(Port + 1);
         if FreeP > 0 then
         begin
           MsgBox('端口 ' + IntToStr(Port) + ' 已被本机其他程序占用，已改为可用的端口 ' + IntToStr(FreeP) +

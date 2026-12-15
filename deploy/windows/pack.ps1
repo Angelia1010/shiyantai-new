@@ -14,11 +14,14 @@
   不改版本号（重新打同一版本）。
 .PARAMETER RebuildFrontend
   无论前端是否改过都重新编译。
+.PARAMETER Port
+  安装界面中网页端口的默认值（默认 8080）。安装时仍会检测端口是否被占用。
 #>
 param(
     [string]$Version = "",
     [switch]$KeepVersion,
-    [switch]$RebuildFrontend
+    [switch]$RebuildFrontend,
+    [int]$Port = 8080
 )
 
 $ErrorActionPreference = "Stop"
@@ -79,7 +82,7 @@ if (-not $needFrontend) {
 
 # ---------------------------------------------------------------- 4. 打包
 $arguments = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $Here "build_installer.ps1"),
-               "-Version", $Version, "-PipIndex", $PipIndex, "-NpmRegistry", $NpmRegistry)
+               "-Version", $Version, "-PipIndex", $PipIndex, "-NpmRegistry", $NpmRegistry, "-Port", $Port)
 if (-not $needFrontend) { $arguments += "-SkipFrontend" }
 & powershell @arguments
 if ($LASTEXITCODE -ne 0) { Fail "打包失败，请把上面的输出发给维护人员" }
@@ -87,5 +90,6 @@ if ($LASTEXITCODE -ne 0) { Fail "打包失败，请把上面的输出发给维�
 $out = Join-Path $Here "output"
 Write-Host "`n==== 打包完成：版本 $Version ====" -ForegroundColor Green
 Write-Host "安装包在：$out"
+Write-Host "默认网页端口：$Port"
 Write-Host "提示：deploy\windows\VERSION 已改为 $Version，记得一起提交到 git。"
 Start-Process explorer.exe $out

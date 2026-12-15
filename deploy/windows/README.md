@@ -190,7 +190,7 @@ powershell -ExecutionPolicy Bypass -File deploy\windows\build_installer.ps1 `
 | 现象 | 处理 |
 |---|---|
 | 浏览器打不开页面 | 运行“服务状态”；未运行则“启动服务”；仍不行看 `C:\ProgramData\BenchCheck\logs\supervisor.log` 与各 `*.out.log` |
-| 端口被占用 | 安装时会检测端口，被其他程序占用时自动改为可用端口；已安装的可修改 `C:\ProgramData\BenchCheck\.env` 中的 `GATEWAY_PORT`，然后“重启服务”；桌面图标的地址需重新安装或手动修改 |
+| 端口被占用 | 安装时会检测端口，被其他程序占用时自动改为后面第一个可用端口；打包时可用 `打包安装包.bat -Port 8090` 指定默认端口；已安装的可修改 `C:\ProgramData\BenchCheck\.env` 中的 `GATEWAY_PORT`，然后“重启服务”；桌面图标的地址需重新安装或手动修改 |
 | 局域网其他电脑访问不了 | 安装时勾选“允许局域网访问”（或在 `.env` 中设 `GATEWAY_HOST=0.0.0.0` 并重启服务，同时在防火墙放行端口） |
 | 数据目录在网络盘（映射的 Z: 盘）上读不到 | 服务以系统账户运行，看不到用户映射的盘符：在页面中填写 UNC 路径（如 `\\服务器\共享\数据`），并给该共享授予本机计算机账户读权限 |
 | 忘记登录密码 | 重新运行安装包，在密码页填写新密码 |

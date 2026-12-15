@@ -27,6 +27,8 @@
   删除已有的前端依赖（node_modules），用 npm ci 全新安装。默认已有依赖时直接使用。
 .PARAMETER NoInstaller
   只组装 stage 目录，不生成安装包（用于检查）。
+.PARAMETER Port
+  安装界面中网页端口的默认值（默认 8080）。
 #>
 param(
     [string]$Version = "",
@@ -35,7 +37,8 @@ param(
     [string]$NpmRegistry = "",
     [switch]$SkipFrontend,
     [switch]$CleanFrontend,
-    [switch]$NoInstaller
+    [switch]$NoInstaller,
+    [int]$Port = 8080
 )
 
 $ErrorActionPreference = "Stop"
@@ -205,7 +208,7 @@ $compiled = $null
 for ($try = 1; $try -le 3; $try++) {
     $tmpOut = Join-Path $Build ("iscc-out-" + (Get-Date -Format "HHmmss") + "-$try")
     New-Item -ItemType Directory -Force -Path $tmpOut | Out-Null
-    $isccArgs = @("/DAppVersion=$Version", "/DStageDir=$Stage", "/DOutputDir=$tmpOut")
+    $isccArgs = @("/DAppVersion=$Version", "/DStageDir=$Stage", "/DOutputDir=$tmpOut", "/DDefaultPort=$Port")
     if (Test-Path $chs) { $isccArgs += "/DChineseIsl=$chs" }
     & $iscc @($isccArgs + @((Join-Path $Here "setup.iss")))
     if ($LASTEXITCODE -eq 0 -and (Test-Path (Join-Path $tmpOut $exeName))) { $compiled = Join-Path $tmpOut $exeName; break }
