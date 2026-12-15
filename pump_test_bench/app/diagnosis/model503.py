@@ -678,5 +678,86 @@ def describe(model: Optional[Dict] = None) -> Dict:
             "inputs_used": sorted({labels[v] for v in rg.term_variables(m["terms"])}),
             "cv_error": m["sigma"], "noise": rg.noise(m), "fit_rms": m.get("fit_rms"),
             "candidates": [{"structure": " + ".join(term(t) for t in c["terms"]), "cv": c["cv"]} for c in m.get("candidates") or []],
-            "outliers": m.get("outliers") or []})
+            "outliers": m.get("outliers") or [],
+            "details": details(m, cfg)})
     return out
+
+
+# --------------------------------------------------------------------------- 模型详情（权重与各输入的影响）
+_UNITS = {"q": "L/h", "m": "L/h", "s": "℃", "r": "℃", "d": "kg/m³", "a": "MPa", "b": "MPa", "c": "MPa", "e": "MPa"}
+_KIND = {"q": "flow", "m": "flow", "s": "temp", "r": "temp", "d": "density", "a": "pressure", "b": "pressure",
+         "c": "pressure", "e": "pressure"}
+_MEANING = {
+    "flow": "流量计特性曲线的斜率：流量变化对读数比值的影响",
+    "flow2": "特性曲线的弯曲：流量偏向两端时比值的变化",
+    "temp": "油温（粘度）对读数的影响",
+    "temp2": "油温影响的非线性部分",
+    "density": "油品差异对读数的影响",
+    "pressure": "系统压力对计量的影响",
+    "cross_temp": "油温影响随流量大小的变化（粘温耦合）",
+    "cross": "两个因素之间的交叉影响",
+}
+
+
+def _physical(var: str, value: float) -> float:
+    """变量空间的值 → 物理量（流量取对数的还原）。"""
+    return float(np.exp(value)) if var in ("q", "m") else float(value)
+
+
+def _step_text(var: str, scale: float) -> str:
+    if var in ("q", "m"):
+        return f"流量 ×{np.exp(scale):.2f}"
+    return f"±{scale:.3g} {_UNITS.get(var, '')}".strip()
+
+
+def _term_meaning(term: str) -> str:
+    parts = rg._base(term)
+    if len(parts) == 1:
+        v, power = parts[0]
+        kind = _KIND.get(v, "")
+        if power == 2:
+            return _MEANING.get(kind + "2", "非线性部分")
+        return _MEANING.get(kind, "")
+    kinds = {_KIND.get(v, "") for v, _ in parts}
+    return _MEANING["cross_temp"] if kinds == {"flow", "temp"} else _MEANING["cross"]
+
+
+def details(m: Dict, cfg: Dict) -> Dict:
+    """一个输出的权重表与各输入信号对预测值的影响（变化量为读数相对参照流量的比值变化，%）。"""
+    names = {k: v["column"] for k, v in cfg["variables"].items()}
+    term_name = lambda t: " × ".join(names.get(v, v) + ("²" if p == 2 else "") for v, p in rg._base(t))
+    coef = list(m["coef"])
+    weights = [{"term": "常数", "weight": coef[0] * 100, "step": "",
+                "meaning": "平均工况下两只表之间的固有读数差"}]
+    for t, c in zip(m["terms"], coef[1:]):
+        steps = [_step_text(v, m["scale"][v]) for v, _ in rg._base(t)]
+        weights.append({"term": term_name(t), "weight": c * 100, "step": "、".join(dict.fromkeys(steps)),
+                        "meaning": _term_meaning(t)})
+
+    used = rg.term_variables(m["terms"])
+    base = dict(m["center"])
+
+    def ratio(vals: Dict) -> float:
+        return rg.predict(m, {**base, **vals})
+
+    influence = []
+    for var, spec in cfg["variables"].items():
+        if var not in used:
+            influence.append({"column": spec["column"], "used": False})
+            continue
+        lo, hi = m["ranges"][var]
+        item = {"column": spec["column"], "used": True, "unit": _UNITS.get(var, ""),
+                "range": [_physical(var, lo), _physical(var, hi)],
+                "effect": (np.exp(ratio({var: hi}) - ratio({var: lo})) - 1) * 100}
+        partners = sorted({v for t in m["terms"] for v, _ in rg._base(t) if var in t and v != var and len(t) > 1
+                           and not t[1:].isdigit()})
+        if "q" in partners:          # 与流量有交互：分别给出小流量、大流量时的影响
+            qlo, qhi = m["ranges"]["q"]
+            item["effect_low_flow"] = (np.exp(ratio({var: hi, "q": qlo}) - ratio({var: lo, "q": qlo})) - 1) * 100
+            item["effect_high_flow"] = (np.exp(ratio({var: hi, "q": qhi}) - ratio({var: lo, "q": qhi})) - 1) * 100
+            item["flow_range"] = [_physical("q", qlo), _physical("q", qhi)]
+        influence.append(item)
+    influence.sort(key=lambda x: (not x["used"], -abs(x.get("effect", 0))))
+    return {"weights": weights, "influence": influence,
+            "basis": {"flow": _physical("q", m["center"]["q"]),
+                      **({"temperature": m["center"]["s"]} if "s" in m["center"] else {})}}

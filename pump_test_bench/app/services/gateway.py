@@ -179,7 +179,9 @@ class GatewayHandler(BaseHTTPRequestHandler):
 
 class GatewayServer(ThreadingHTTPServer):
     daemon_threads = True
-    allow_reuse_address = True
+    # Windows 上 SO_REUSEADDR 允许两个程序同时绑定同一端口（请求会被随机分给其中一个），
+    # 所以只在其他系统上打开；Windows 上端口被占用时直接报错。
+    allow_reuse_address = os.name != "nt"
 
 
 def make_server(host: Optional[str] = None, port: Optional[int] = None) -> GatewayServer:
@@ -191,7 +193,13 @@ def make_server(host: Optional[str] = None, port: Optional[int] = None) -> Gatew
 def main() -> None:
     from shared.logging_setup import setup_logging
     setup_logging("gateway")
-    server = make_server()
+    try:
+        server = make_server()
+    except OSError as exc:
+        port = os.environ.get("GATEWAY_PORT", "8080")
+        logger.error("网页端口 %s 无法使用（%s）：多半已被本机其他程序占用。"
+                     "请在 .env 中把 GATEWAY_PORT 改为其他端口（如 8090）后重启服务。", port, exc)
+        raise
     logger.info("统一入口：http://%s:%s（页面：%s）", *server.server_address[:2], web_root())
     try:
         server.serve_forever()

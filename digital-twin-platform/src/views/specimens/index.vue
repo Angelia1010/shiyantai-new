@@ -80,6 +80,50 @@
           </div>
         </div>
 
+        <!-- 模型详情 -->
+        <div ref="details" class="block">
+          <h4 class="sub">模型详情</h4>
+          <p class="note">权重：该项变化一个单位（见“变化单位”）时，流量计读数相对齿轮流量计的变化。影响程度：该输入从训练范围下限变到上限时，预测值的变化。</p>
+          <div v-for="o in outputs" :key="o.column" class="detail">
+            <div class="detail-title"><b>{{ o.column }}</b><span class="muted">当前版本 v{{ meta && meta.version }}</span></div>
+            <div v-if="o.details" class="detail-grid">
+              <div>
+                <div class="detail-sub">权重</div>
+                <table class="dtbl">
+                  <tr><th>项</th><th class="num">权重</th><th>变化单位</th><th>含义</th></tr>
+                  <tr v-for="w in o.details.weights" :key="w.term">
+                    <td class="nowrap">{{ termName(w.term) }}</td>
+                    <td :class="['num', 'w', w.weight >= 0 ? 'pos' : 'neg']">{{ signed(w.weight) }}</td>
+                    <td class="muted nowrap">{{ w.step || '—' }}</td>
+                    <td class="muted">{{ w.meaning }}</td>
+                  </tr>
+                </table>
+              </div>
+              <div>
+                <div class="detail-sub">各输入的影响程度</div>
+                <table class="dtbl">
+                  <tr><th>输入信号</th><th>训练范围</th><th class="num">影响</th><th>影响大小</th></tr>
+                  <tr v-for="i in o.details.influence.filter(x => x.used)" :key="i.column">
+                    <td class="nowrap">{{ display(i.column) }}</td>
+                    <td class="muted nowrap">{{ fmtRange(i) }}</td>
+                    <td :class="['num', 'w', i.effect >= 0 ? 'pos' : 'neg']">
+                      {{ signed(i.effect) }}
+                      <div v-if="i.effect_low_flow != null" class="flow-split">
+                        小流量 {{ signed(i.effect_low_flow) }} · 大流量 {{ signed(i.effect_high_flow) }}
+                      </div>
+                    </td>
+                    <td class="bar-cell"><span class="bar" :style="{ width: barWidth(o, i) }" /></td>
+                  </tr>
+                  <tr v-if="o.details.influence.some(x => !x.used)" class="off">
+                    <td class="nowrap">未选入当前版本</td>
+                    <td colspan="3">{{ o.details.influence.filter(x => !x.used).map(x => display(x.column)).join('、') }}</td>
+                  </tr>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+
         <!-- 训练数据 -->
         <div ref="data" class="block">
           <h4 class="sub">训练数据</h4>
@@ -177,6 +221,7 @@ import { errorMessage } from '@/utils/request'
 const SECTIONS = [
   { id: 'overview', label: '模型概况', icon: 'el-icon-data-board' },
   { id: 'signals', label: '使用的信号', icon: 'el-icon-connection' },
+  { id: 'details', label: '模型详情', icon: 'el-icon-s-data' },
   { id: 'data', label: '训练数据', icon: 'el-icon-folder-opened' },
   { id: 'versions', label: '版本记录', icon: 'el-icon-time' }
 ]
@@ -311,6 +356,18 @@ export default {
       const parts = String(d).replace(/\\/g, '/').split('/').filter(Boolean)
       return parts[parts.length - 1] || d
     },
+    display(c) { return DISPLAY[c] || c },
+    termName(t) { return t.split(' × ').map(x => { const b = x.replace('²', ''); return (DISPLAY[b] || b) + (x.endsWith('²') ? '²' : '') }).join(' × ') },
+    signed(v) { return v == null ? '—' : `${v > 0 ? '+' : v < 0 ? '−' : ''}${Math.abs(v).toFixed(2)}%` },
+    fmtRange(i) {
+      const d = i.unit === 'L/h' ? 0 : i.unit === '℃' ? 1 : i.unit === 'MPa' ? 3 : 1
+      return `${Number(i.range[0]).toFixed(d)} ~ ${Number(i.range[1]).toFixed(d)} ${i.unit}`
+    },
+    barWidth(o, i) {
+      const mags = o.details.influence.filter(x => x.used).map(x => Math.max(Math.abs(x.effect), Math.abs(x.effect_low_flow || 0)))
+      const max = Math.max(...mags, 1e-9)
+      return `${Math.round(100 * Math.max(Math.abs(i.effect), Math.abs(i.effect_low_flow || 0)) / max)}%`
+    },
     range(r, d) { return r ? `${Number(r[0]).toFixed(d)} ~ ${Number(r[1]).toFixed(d)}` : '—' },
     pct(v) { return v == null ? '—' : `${(v * 100).toFixed(2)}%` }
   }
@@ -415,6 +472,22 @@ $caution: #b26a00;
   .col-text i:first-child { color: $accent; margin-right: 4px; } b { color: $ink; } }
 
 .tbl { width: 100%; }
+.note { margin: -4px 0 14px; font-size: 12px; color: $mist; line-height: 1.6; }
+.detail { border: 1px solid $rule; border-radius: 8px; padding: 14px 16px; & + .detail { margin-top: 14px; } }
+.detail-title { display: flex; align-items: baseline; gap: 10px; margin-bottom: 10px; b { color: $ink; font-size: 14px; } }
+.detail-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.detail-sub { font-size: 12px; color: $mist; margin-bottom: 6px; }
+.dtbl { width: 100%; border-collapse: collapse; font-size: 13px;
+  th, td { padding: 7px 8px; border-bottom: 1px solid #edf0f4; text-align: left; vertical-align: top; }
+  th { color: $mist; font-weight: normal; font-size: 12px; white-space: nowrap; }
+  .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .w { font-weight: 600; &.pos { color: $accent; } &.neg { color: $caution; } }
+  .nowrap { white-space: nowrap; }
+  tr.off td { color: #a9b4c2; }
+  .flow-split { font-size: 11px; font-weight: normal; color: $mist; margin-top: 2px; }
+  .bar-cell { width: 30%; vertical-align: middle; }
+  .bar { display: block; height: 6px; border-radius: 3px; background: $accent; opacity: .55; min-width: 2px; } }
+
 .chip { display: inline-block; font-size: 12px; padding: 1px 8px; margin: 2px 6px 2px 0; border-radius: 10px; background: $paper; }
 
 .full { width: 100%; }

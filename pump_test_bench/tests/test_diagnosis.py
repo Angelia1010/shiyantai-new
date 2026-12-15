@@ -355,3 +355,17 @@ def test_model503_collects_normal_data(env):
     cmp_ = model["comparison"]
     assert cmp_["against"] == 0 and len(cmp_["rows"]) == 2 and all(r["old"] for r in cmp_["rows"])
     assert m5.clear_collected() == n and m5.collected_summary()["count"] == 0
+
+
+def test_model503_details():
+    """模型详情：权重表（常数 + 各项）与各输入的影响；温度与流量有交互时给出小流量 / 大流量的影响。"""
+    from pump_test_bench.app.diagnosis import model503 as m5
+    d = {o["column"]: o["details"] for o in m5.describe()["outputs"]}
+    sup = d["供油流量1-2"]
+    assert [w["term"] for w in sup["weights"]][:2] == ["常数", "齿轮流量计"]
+    assert len(sup["weights"]) == 5 and "粘温耦合" in sup["weights"][-1]["meaning"]
+    temp = next(i for i in sup["influence"] if i["column"] == "供油温度1-2")
+    assert temp["used"] and temp["effect_low_flow"] > temp["effect"] > temp["effect_high_flow"] > 0
+    assert sum(i["used"] for i in sup["influence"]) == 2 and len(sup["influence"]) == 9
+    ret = d["回油流量1-2"]
+    assert len(ret["weights"]) == 2 and [i["column"] for i in ret["influence"] if i["used"]] == ["齿轮流量计"]

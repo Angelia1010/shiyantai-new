@@ -108,6 +108,30 @@ begin
         Result := Trim(Copy(Lines[I], 14, 10));
 end;
 
+{ 端口是否已被其他程序监听（netstat 中有 :端口 且状态为 LISTENING） }
+function PortInUse(Port: Integer): Boolean;
+var
+  ResultCode: Integer;
+begin
+  Result := False;
+  if Exec(ExpandConstant('{cmd}'), '/C netstat -ano | findstr ":' + IntToStr(Port) + ' " | findstr LISTENING >nul',
+          '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+    Result := (ResultCode = 0);
+end;
+
+function FreePort(From: Integer): Integer;
+var
+  P: Integer;
+begin
+  Result := 0;
+  for P := From to From + 50 do
+    if not PortInUse(P) then
+    begin
+      Result := P;
+      Exit;
+    end;
+end;
+
 procedure InitializeWizard();
 begin
   Upgrading := FileExists(HomeDir() + '\.env');
@@ -135,7 +159,7 @@ end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;
 var
-  Port: Integer;
+  Port, FreeP: Integer;
 begin
   Result := True;
   if CurPageID = SettingsPage.ID then
@@ -161,6 +185,20 @@ begin
       if (Port < 1024) or (Port > 65535) then
       begin
         MsgBox('端口应为 1024–65535 之间的数字，一般用 8080。', mbError, MB_OK);
+        Result := False;
+      end
+      { 升级且端口不变时，占用者是本系统自己（安装时会先停止服务），不检查 }
+      else if not (Upgrading and (IntToStr(Port) = ExistingPort())) and PortInUse(Port) then
+      begin
+        FreeP := FreePort(8090);
+        if FreeP > 0 then
+        begin
+          MsgBox('端口 ' + IntToStr(Port) + ' 已被本机其他程序占用，已改为可用的端口 ' + IntToStr(FreeP) +
+                 '，请确认后再点“下一步”。', mbInformation, MB_OK);
+          SettingsPage.Values[2] := IntToStr(FreeP);
+        end
+        else
+          MsgBox('端口 ' + IntToStr(Port) + ' 已被本机其他程序占用，请换一个端口。', mbError, MB_OK);
         Result := False;
       end;
     end;
